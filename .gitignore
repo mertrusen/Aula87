@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Derlenmiş arayüz: npm --prefix frontend run build üretir
+backend/aula87/resources/ui_dist/
+
+# USB kayıtları: kayıt sırasında yazılan bütün tuşları da içerir, asla depoya girmez
+captures/
+*.pcap
+*.pcapng
+
+# Yerel
+.claude/settings.local.json
+*.log

@@ -1,0 +1,76 @@
+{
+ "note": "Hazır ışık sahneleri. Python (lighting/scenes.py) ve arayüzün sahte arka ucu aynı dosyayı okur. Katmanlar alttan üste; parametre şeması her efektin PARAMS'ında. Renkler renk körü dostu (Okabe-Ito); kırmızı-yeşil ayrımına dayanan bir şey yok.",
+ "scenes": [
+  {"id": "wave", "name": "Dalga", "hint": "Maviden turuncuya akan dalga", "layers": [
+   {"id": "l1", "type": "wave", "params": {"colors": ["#0072B2", "#E69F00"], "size": 0.7, "speed": 0.8}}
+  ]},
+  {"id": "flow", "name": "Renk akışı", "hint": "Maviden sarıya, oradan pembeye akan renkler", "layers": [
+   {"id": "l1", "type": "flow", "params": {"size": 1.2, "speed": 0.8}}
+  ]},
+  {"id": "ocean", "name": "Okyanus", "hint": "Derin mavi, ışıldayan dalgalar", "layers": [
+   {"id": "l1", "type": "ocean", "params": {}}
+  ]},
+  {"id": "fire", "name": "Ateş", "hint": "Alt sıradan yükselen alevler", "layers": [
+   {"id": "l1", "type": "fire", "params": {}}
+  ]},
+  {"id": "aurora", "name": "Kutup ışığı", "hint": "Yukarıdan sarkan mavi-mor perdeler", "layers": [
+   {"id": "l1", "type": "aurora", "params": {}}
+  ]},
+  {"id": "twinkle", "name": "Yıldızlar", "hint": "Lacivert zeminde rastgele parıltı", "layers": [
+   {"id": "l1", "type": "solid", "params": {"color": "#0A1A33"}},
+   {"id": "l2", "type": "twinkle", "params": {"colors": ["#FFFFFF", "#56B4E9", "#F0E442"], "density": 0.15, "fade": 1.4}}
+  ]},
+  {"id": "breathing", "name": "Nefes", "hint": "Gök mavisi, yavaş nefes", "layers": [
+   {"id": "l1", "type": "solid", "params": {"color": "#101010"}},
+   {"id": "l2", "type": "breathing", "params": {"colors": ["#56B4E9"], "period": 3.0, "min": 0.05}}
+  ]},
+  {"id": "edit", "name": "Kurgu", "hint": "J K L oynatma, I O giriş-çıkış, boşluk oynat", "layers": [
+   {"id": "l1", "type": "solid", "params": {"color": "#16181D"}},
+   {"id": "l2", "type": "groupColors", "params": {"groups": [
+    {"keys": ["KeyJ", "KeyK", "KeyL"], "color": "#56B4E9"},
+    {"keys": ["KeyI", "KeyO"], "color": "#E69F00"},
+    {"keys": ["Space"], "color": "#FFFFFF"}
+   ]}}
+  ]},
+  {"id": "typing", "name": "Tuş izi", "hint": "Bastığın tuş yanar, yavaşça söner", "layers": [
+   {"id": "l1", "type": "solid", "params": {"color": "#0B0F18"}},
+   {"id": "l2", "type": "keyGlow", "params": {}}
+  ]},
+  {"id": "ripple", "name": "Halka dalgası", "hint": "Her basışta tuştan halka yayılır", "layers": [
+   {"id": "l1", "type": "solid", "params": {"color": "#0B0F18"}},
+   {"id": "l2", "type": "ripple", "params": {}}
+  ]},
+  {"id": "lava", "name": "Lav lambası", "hint": "Süzülen, birleşip ayrılan damlalar", "layers": [
+   {"id": "l1", "type": "lava", "params": {}}
+  ]},
+  {"id": "plasma", "name": "Plazma", "hint": "Durmadan akan renk deseni", "layers": [
+   {"id": "l1", "type": "plasma", "params": {}}
+  ]},
+  {"id": "swirl", "name": "Girdap", "hint": "Merkez etrafında dönen sarmal", "layers": [
+   {"id": "l1", "type": "swirl", "params": {}}
+  ]},
+  {"id": "scanner", "name": "Tarayıcı", "hint": "Gidip gelen amber çizgi", "layers": [
+   {"id": "l1", "type": "solid", "params": {"color": "#0A0F1A"}},
+   {"id": "l2", "type": "scanner", "params": {}}
+  ]},
+  {"id": "fireflies", "name": "Ateş böcekleri", "hint": "Karanlıkta süzülen küçük ışıklar", "layers": [
+   {"id": "l1", "type": "solid", "params": {"color": "#06101A"}},
+   {"id": "l2", "type": "fireflies", "params": {}}
+  ]},
+  {"id": "candle", "name": "Mum ışığı", "hint": "Sıcak, hafif titreyen ışık", "layers": [
+   {"id": "l1", "type": "candle", "params": {"spread": 0.35}}
+  ]},
+  {"id": "heatmap", "name": "Isı haritası", "hint": "En çok bastığın tuşlar ısınır", "layers": [
+   {"id": "l1", "type": "heatmap", "params": {}}
+  ]},
+  {"id": "gradient", "name": "Gradyan", "hint": "Mavi, pembe, turuncu; yavaşça kayar", "layers": [
+   {"id": "l1", "type": "gradient", "params": {"colors": ["#0072B2", "#CC79A7", "#E69F00"], "speed": 1.5}}
+  ]},
+  {"id": "warm", "name": "Sıcak beyaz", "hint": "Tek renk, sabit", "layers": [
+   {"id": "l1", "type": "solid", "params": {"color": "#FFD2A0"}}
+  ]},
+  {"id": "dark", "name": "Karanlık", "hint": "Bütün ışıklar kapalı", "layers": [
+   {"id": "l1", "type": "solid", "params": {"color": "#000000"}}
+  ]}
+ ]
+}

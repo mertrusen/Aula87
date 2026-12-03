@@ -1,0 +1,149 @@
+@import "tailwindcss";
+
+/* Tasarım dili: "stüdyo donanımı". Sıcak grafit zemin, tek vurgu rengi (tally amber), bilgi için çelik mavisi.
+   Tailwind'in varsayılan paleti, fontları ve köşe yarıçapları kapalı: sadece buradaki tokenlar var. */
+@theme {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-black: #000000;
+  --color-white: #ffffff;
+
+  --color-stage: #0d0d0c;      /* viewer sahnesi */
+  --color-base: #141413;       /* zemin */
+  --color-panel: #1b1b1a;      /* panel */
+  --color-raised: #242422;     /* yükseltilmiş yüzey, alanlar */
+  --color-hover: #2b2b28;
+  --color-line: #2e2e2b;       /* ince çizgi */
+  --color-line-strong: #3d3d39;
+  --color-text: #eceae4;       /* ana metin */
+  --color-dim: #bdb9b0;
+  --color-muted: #8e8b84;      /* ikincil metin */
+  --color-faint: #5f5d58;
+  --color-tally: #f2a93b;      /* tek vurgu: seçim, canlı, aktif */
+  --color-info: #6fa8dc;       /* bilgi: uyku, yardım */
+
+  --font-*: initial;
+  --font-sans: "Barlow", "Segoe UI", system-ui, sans-serif;
+  --font-cond: "Barlow Semi Condensed", "Barlow", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+
+  --text-*: initial;
+  --text-micro: 10px;
+  --text-micro--line-height: 12px;
+  --text-micro--letter-spacing: 0.1em;
+  --text-xs: 11px;
+  --text-xs--line-height: 14px;
+  --text-sm: 12px;
+  --text-sm--line-height: 16px;
+  --text-base: 13px;
+  --text-base--line-height: 18px;
+  --text-md: 14px;
+  --text-md--line-height: 20px;
+  --text-lg: 16px;
+  --text-lg--line-height: 22px;
+  --text-xl: 20px;
+  --text-xl--line-height: 24px;
+  --text-2xl: 26px;
+  --text-2xl--line-height: 30px;
+
+  --radius-*: initial;
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-full: 9999px;
+
+  --shadow-*: initial;
+  --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.5), 0 0 0 1px #3d3d39;
+
+  --ease-snap: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-base);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 18px;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "tnum" 0;
+    user-select: none;
+    overflow: hidden;
+    cursor: default;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #3d3d39 transparent;
+  }
+
+  :focus-visible {
+    outline: 1px solid var(--color-tally);
+    outline-offset: 1px;
+  }
+
+  button {
+    cursor: default;
+  }
+}
+
+@layer components {
+  /* mikro etiket: dar, büyük harf, aralıklı */
+  .label {
+    font-family: var(--font-cond);
+    font-weight: 600;
+    font-size: 10px;
+    line-height: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+}
+
+@keyframes tally-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* Renk seçici (react-colorful): kendi stilini çalışırken katmansız ekliyor; bu yüzden burası da katmansız ve
+   !important ile. Ölçüler bizim: ince ton çubuğu, küçük tutamaklar, 4 px köşe. */
+.react-colorful {
+  width: 100% !important;
+  height: 150px !important;
+}
+.react-colorful__saturation {
+  border-radius: 4px !important;
+  border-bottom: 0 !important;
+}
+.react-colorful__hue {
+  height: 12px !important;
+  margin-top: 8px;
+  border-radius: 3px !important;
+}
+.react-colorful__pointer {
+  width: 14px !important;
+  height: 14px !important;
+  border-width: 2px !important;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 2px 4px rgb(0 0 0 / 0.4) !important;
+}
+.react-colorful__hue-pointer {
+  width: 8px !important;
+  height: 16px !important;
+  border-radius: 2px !important;
+}
