@@ -18,7 +18,7 @@ It only sends lighting commands that were verified on real hardware. It never to
 
 ### Features
 
-- **Per-key lighting, built from layers.** Effects stack from bottom to top. Each layer has its own blend mode (normal, add, lighten, multiply), opacity and set of keys. Pick keys from presets (letters, numbers, F row, arrows, WASD…) or on the keyboard itself: click, drag a box, or hold Alt to subtract.
+- **Per-key lighting, built from layers.** A *scene* is what plays on the keyboard; it is made of layers, and each layer is one *effect* (wave, fire, equalizer…). Pick a scene to play it, or press **Add effect** to stack another effect on it. Effects stack from bottom to top. Each layer has its own blend mode (normal, add, lighten, multiply), opacity and set of keys. Pick keys from presets (letters, numbers, F row, arrows, WASD…) or on the keyboard itself: click, drag a box, or hold Alt to subtract.
 - **35 effects in 7 categories:** basic, motion, pulse, nature, sparkle, key-reactive and audio-reactive. The 22 built-in scenes are a starting point: copy one and make it your own.
 - **A live preview of what the keyboard really shows,** including its color limits. Changes apply instantly, without restarting the animation.
 - **Audio-reactive lighting** (equalizer, sound pulse) follows what your PC is playing through WASAPI loopback. It never uses the microphone and nothing is recorded or saved. Audio capture runs only while an audio layer is in use.
@@ -33,7 +33,7 @@ It only sends lighting commands that were verified on real hardware. It never to
 | | |
 |---|---|
 | ![Overview](docs/overview.png) | ![Effect library](docs/effects.png) |
-| **Overview:** live preview, link quality, scenes | **Effect library** and the layer inspector |
+| **Overview:** live preview, link quality, scenes | **Add effect:** the effect library opens next to the layers |
 | ![Scene per program](docs/profiles.png) | ![Turkish interface](docs/turkish.png) |
 | **Scene per program** | **Turkish interface** with Turkish Q legends |
 
@@ -51,7 +51,7 @@ If the keyboard doesn't respond, press a key. On the receiver it falls asleep af
 
 ### Download and run
 
-1. Download `Aula87-1.0.0-win64.zip` from [Releases](https://github.com/mertrusen/Aula87/releases/latest).
+1. Download the latest `Aula87-x.y.z-win64.zip` from [Releases](https://github.com/mertrusen/Aula87/releases/latest).
 2. Extract it anywhere and run `Aula87.exe`. No installer and no admin rights needed.
 3. It's best not to run the official AULA software at the same time, because both write to the keyboard.
 
@@ -106,7 +106,7 @@ Yalnızca gerçek donanımda doğrulanmış ışık komutlarını gönderir. Fir
 
 ### Özellikler
 
-- **Katmanlarla tuş tuş aydınlatma.** Efektler alttan üste dizilir. Her katmanın kendi karışım modu (normal, toplama, en açık, çarpma), opaklığı ve tuş seçimi var. Tuşları hazır gruplardan (harfler, rakamlar, F sırası, oklar, WASD…) ya da doğrudan klavyenin üstünden seçebilirsin: tıkla, kutu çiz, çıkarmak için Alt'a bas.
+- **Katmanlarla tuş tuş aydınlatma.** *Sahne* klavyede çalan şeydir; katmanlardan oluşur, her katman bir *efekttir* (dalga, ateş, ekolayzır…). Sahneye tıklayınca çalar, **Efekt ekle** ile üstüne başka bir efekt koyarsın. Efektler alttan üste dizilir. Her katmanın kendi karışım modu (normal, toplama, en açık, çarpma), opaklığı ve tuş seçimi var. Tuşları hazır gruplardan (harfler, rakamlar, F sırası, oklar, WASD…) ya da doğrudan klavyenin üstünden seçebilirsin: tıkla, kutu çiz, çıkarmak için Alt'a bas.
 - **7 kategoride 35 efekt:** temel, hareket, nabız, doğa, parıltı, tuşa tepki ve sese tepki. 22 hazır sahneyle başlayabilir, birini kopyalayıp kendine göre değiştirebilirsin.
 - **Klavyenin gerçekte gösterdiğinin canlı önizlemesi,** renk sınırları dahil. Değişiklik anında uygulanır, animasyon baştan başlamaz.
 - **Sese tepki veren ışık** (ekolayzır, ses nabzı) bilgisayarda çalan sese WASAPI loopback ile uyar. Mikrofonu asla kullanmaz, hiçbir şey kaydedilmez. Ses yalnızca sese tepki veren bir katman kullanılırken dinlenir.
@@ -132,7 +132,7 @@ Klavye tepki vermiyorsa bir tuşa bas. Alıcıyla kullanırken bir süre sonra u
 
 ### İndir ve çalıştır
 
-1. [Releases](https://github.com/mertrusen/Aula87/releases/latest) sayfasından `Aula87-1.0.0-win64.zip` dosyasını indir.
+1. [Releases](https://github.com/mertrusen/Aula87/releases/latest) sayfasından en son `Aula87-x.y.z-win64.zip` dosyasını indir.
 2. İstediğin bir yere çıkar ve `Aula87.exe`'yi çalıştır. Kurulum ya da yönetici izni gerekmez.
 3. Resmi AULA yazılımını aynı anda çalıştırmamak daha iyi, çünkü ikisi de klavyeye yazıyor.
 

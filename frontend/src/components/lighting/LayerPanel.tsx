@@ -11,7 +11,6 @@ import {
   EyeIcon,
   EyeSlashIcon,
   PencilSimpleIcon,
-  PlusIcon,
   TrashIcon,
 } from '@phosphor-icons/react'
 import { DropdownMenu } from 'radix-ui'
@@ -22,11 +21,11 @@ import { pct } from '../../lib/format'
 import { expandKeys, selectionKind } from '../../lib/keys'
 import { editor } from '../../store/editor'
 import { useApp } from '../../store/app'
-import { IconButton, menuContent, menuItem, MenuItem, MenuSeparator, Scrub } from '../ui'
+import { IconButton, menuContent, MenuItem, MenuSeparator, Scrub } from '../ui'
+import { AddEffectButton, MAX_LAYERS } from './EffectPicker'
 import { CATEGORY_ICON, layerColors, layerTitle, useEffects } from './effects'
 import { gradientCss } from './fields'
 
-const MAX_LAYERS = 16
 // Pencere en küçükken (1100 px) orta sütun ~500 px kalır: geniş düzen ~630 px ister. Dar alanda Karışım
 // sütunu gizlenir (karışım sağdaki panelde de var), kalanlar daralır.
 const COLS =
@@ -190,54 +189,6 @@ function LayerRow({ l, selected }: { l: LayerSpec; selected: boolean }) {
   )
 }
 
-/** "Efekt ekle": kategorilere ayrılmış menü */
-export function AddEffectMenu({ full = false }: { full?: boolean }) {
-  const catalog = useApp((s) => s.catalog)
-  const count = useApp((s) => s.editing?.layers.length ?? 0)
-  return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <button
-          disabled={count >= MAX_LAYERS}
-          className={`flex h-[26px] items-center gap-1.5 rounded-md border border-line-strong px-2 text-sm text-dim hover:bg-hover hover:text-text disabled:opacity-40 data-[state=open]:bg-hover ${
-            full ? 'w-full justify-center' : ''
-          }`}
-        >
-          <PlusIcon size={13} />
-          {t('Efekt ekle')}
-        </button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content align="end" sideOffset={4} className={menuContent}>
-          {catalog.categories.map((c) => {
-            const Icon = CATEGORY_ICON[c.id]
-            return (
-              <DropdownMenu.Sub key={c.id}>
-                <DropdownMenu.SubTrigger className={`${menuItem} data-[state=open]:bg-hover`}>
-                  <Icon size={15} weight="light" className="text-muted" />
-                  <span className="flex-1">{tx(c.name)}</span>
-                  <CaretDownIcon size={10} className="-rotate-90 text-faint" />
-                </DropdownMenu.SubTrigger>
-                <DropdownMenu.Portal>
-                  <DropdownMenu.SubContent sideOffset={6} className={menuContent}>
-                    {catalog.effects
-                      .filter((e) => e.category === c.id)
-                      .map((e) => (
-                        <MenuItem key={e.type} onSelect={() => void editor.addLayer(e.type)}>
-                          {tx(e.name)}
-                        </MenuItem>
-                      ))}
-                  </DropdownMenu.SubContent>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Sub>
-            )
-          })}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
-  )
-}
-
 export function LayerPanel() {
   const editing = useApp((s) => s.editing)
   const selected = useApp((s) => s.selectedLayer)
@@ -260,7 +211,7 @@ export function LayerPanel() {
         </span>
         <span className="truncate text-xs text-faint">· {t('üstteki katman öne çizilir')}</span>
         <div className="flex-1" />
-        <AddEffectMenu />
+        <AddEffectButton />
         <IconButton icon={CopyIcon} label={t('Katmanı çoğalt (Ctrl+D)')} disabled={!selected} onClick={() => selected && void editor.duplicateLayer(selected)} />
         <IconButton icon={TrashIcon} label={t('Katmanı sil (Del)')} disabled={!selected} onClick={() => selected && void editor.removeLayer(selected)} />
       </header>

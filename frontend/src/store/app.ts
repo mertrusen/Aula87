@@ -19,8 +19,8 @@ import { editor } from './editor'
 
 export type Page = 'overview' | 'lighting' | 'keymap' | 'macros' | 'profiles' | 'settings'
 
-/** Aydınlatma sayfasının sol paneli: sahneler, efekt kütüphanesi, klavyenin kendi efekti */
-export type LeftTab = 'scenes' | 'effects' | 'keyboard'
+/** Aydınlatma sayfasının sol paneli: sahneler, klavyenin kendi efekti (efekt kütüphanesi "Efekt ekle"de) */
+export type LeftTab = 'scenes' | 'keyboard'
 
 /** Klavye önizlemesinde tuş seçimi: katmanın tuşları ya da "Tuş grupları" efektinde bir grubun tuşları */
 export type Picking = { layer: string; group: number | null }

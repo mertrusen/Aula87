@@ -51,11 +51,12 @@ AULA F87 klavye (resmi F87 Pro uygulamasıyla çalışıyor), 2.4 GHz dongle ile
 - [ ] M1 kalan: dongle çıkar-tak testi, gizli donanım efektleri (6, 9, 14, 18), pil byte'ı
 - [x] M2: arayüz iskeleti + tasarım dili (pywebview + React/Vite/Tailwind, köprü, Genel Bakış, tepsi, tek örnek). Erken exe denemesi yapılmadı: kullanıcı exe'yi uygulama bitene kadar istemiyor, önce animasyonlar ve özelleştirme.
 - [x] Efekt kütüphanesi (33 efekt, 20 hazır sahne) + Aydınlatma sayfası (2026-12-04):
-  - sahne listesi, efekt kütüphanesi
+  - sahne listesi, efekt kütüphanesi (v1.0.1'de "Efekt ekle" seçicisine taşındı)
   - katmanlar: sürükle-sırala, karışım, opaklık
   - Inspector: renk, palet, açı, nokta ve tuş grubu alanları
   - klavyede tuş seçimi: tıkla, kutu, Alt ile çıkar
 - [x] M3 (2026-12-04): donanım efekt paneli (Aydınlatma > Klavye: efekt, renk, parlaklık, hız; uygulama kapalıyken klavye bunu oynatır), programa göre sahne (Profiller), Ayarlar sayfası
 - [x] Gece işleri (2026-12-04): sese tepki (ekolayzır, ses nabzı), Türkçe/İngilizce arayüz, tuş harfleri (ABD / ABD + Türkçe Q / Türkçe F / otomatik), kablolu bağlantı (yalnız tuş tuş ışık, denenmedi), tepside bellek bırakma (tepside ~40 MB, pencere açıkken ~245 MB), README (EN/TR, `docs/` görselleri)
-- [x] M6 paketleme: `.\tools\build_exe.ps1` (PyInstaller onedir, zip ~32 MB), temiz profilde ilk açılış denendi; GitHub sürümü v1.0.0
+- [x] M6 paketleme: `.\tools\build_exe.ps1` (PyInstaller onedir, zip ~32 MB), temiz profilde ilk açılış denendi; GitHub sürümleri v1.0.0, v1.0.1 (yeni sürüm: `__init__.py`'de `__version__`, `build_exe.ps1`, `gh release create`)
+- [x] v1.0.1: "Efektler" sekmesi kalktı (kullanıcı sahne ile efekti karıştırdı). Efekt kütüphanesi katmanlardaki "Efekt ekle" düğmesinde (`lighting/EffectPicker.tsx`), tek tıkla seçili katmanın üstüne ekler
 - [ ] M4–M5: tuş atama, makrolar (klavyenin hafızasına yazan komutlar çözülmedi)
