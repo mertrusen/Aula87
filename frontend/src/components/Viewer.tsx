@@ -1,5 +1,6 @@
 /** Viewer: kurgu programındaki program monitörü gibi. Koyu sahne, köşe işaretleri, üstte durum, altta ölçümler. */
 import type { ReactNode } from 'react'
+import { t, tx } from '../i18n'
 import { fmt, pct } from '../lib/format'
 import { useApp } from '../store/app'
 import { KeyboardView, type PickProps } from './KeyboardView'
@@ -26,11 +27,12 @@ function Chrome() {
   const preset = useApp((s) => s.presets.find((p) => p.id === s.lighting.preset))
 
   let tone: Tone = 'live'
-  let status = 'Canlı'
-  if (!lighting.enabled) [tone, status] = ['off', 'Donanım efekti']
-  else if (!device.connected) [tone, status] = ['off', 'Önizleme · alıcı yok']
-  else if (device.awake === false) [tone, status] = ['sleep', 'Klavye uykuda']
+  let status = t('Canlı')
+  if (!lighting.enabled) [tone, status] = ['off', t('Donanım efekti')]
+  else if (!device.connected) [tone, status] = ['off', t('Önizleme · klavye bağlı değil')]
+  else if (device.awake === false) [tone, status] = ['sleep', t('Klavye uykuda')]
   const live = lighting.enabled && device.connected && device.awake !== false
+  const wired = device.link === 'wired'
 
   return (
     <>
@@ -41,39 +43,49 @@ function Chrome() {
         {lighting.enabled && preset && (
           <>
             <span className="h-3 w-px bg-line-strong" />
-            <span className="text-sm text-dim">{preset.name}</span>
+            <span className="text-sm text-dim">{tx(preset.name)}</span>
           </>
         )}
       </div>
-      <div className="label absolute right-7 top-6 text-faint">AULA F87 · 87 tuş</div>
+      <div className="label absolute right-7 top-6 text-faint">{device.model ?? 'AULA F87 Pro'} · {t('87 tuş')}</div>
 
       <div className="num absolute bottom-6 left-7 flex gap-4 text-xs text-muted">
         {live ? (
           <>
             <span>
-              <span className="text-dim">{fmt(stream.fps, 1)}</span> kare/sn
+              <span className="text-dim">{fmt(stream.fps, 1)}</span> {t('kare/sn')}
             </span>
             <span>
-              <span className="text-dim">{stream.colors}</span> renk
+              <span className="text-dim">{stream.colors}</span> {t('renk')}
             </span>
-            <span>
-              <span className="text-dim">
-                {stream.packets}/{stream.budget}
-              </span>{' '}
-              paket
-            </span>
+            {!wired && (
+              <span>
+                <span className="text-dim">
+                  {stream.packets}/{stream.budget}
+                </span>{' '}
+                {t('paket')}
+              </span>
+            )}
           </>
         ) : (
-          <span>akış yok</span>
+          <span>{t('akış yok')}</span>
         )}
       </div>
       <div className="num absolute bottom-6 right-7 flex gap-4 text-xs text-muted">
-        <span>
-          aralık <span className="text-dim">{fmt(link.spacingMs, 1)} ms</span>
-        </span>
-        <span>
-          kayıp <span className="text-dim">{pct(link.lossPct)}</span>
-        </span>
+        {wired ? (
+          <span>
+            {t('USB kablosu')} · <span className="text-dim">{t('kayıp yok')}</span>
+          </span>
+        ) : (
+          <>
+            <span>
+              {t('aralık')} <span className="text-dim">{fmt(link.spacingMs, 1)} ms</span>
+            </span>
+            <span>
+              {t('kayıp')} <span className="text-dim">{pct(link.lossPct)}</span>
+            </span>
+          </>
+        )}
       </div>
     </>
   )

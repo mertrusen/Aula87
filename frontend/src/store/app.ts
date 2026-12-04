@@ -1,10 +1,26 @@
 import { create } from 'zustand'
 import { bridge } from '../bridge/api'
-import type { Catalog, DeviceState, LightingState, LinkState, Preset, SceneSpec, StreamState } from '../bridge/types'
+import type {
+  Catalog,
+  DeviceState,
+  HardwareChanges,
+  HardwareState,
+  HwEffectSettings,
+  LightingState,
+  LinkState,
+  Preset,
+  SceneSpec,
+  SettingsChanges,
+  SettingsState,
+  StreamState,
+} from '../bridge/types'
 import { toGeometry, type Geometry } from '../lib/geometry'
 import { editor } from './editor'
 
 export type Page = 'overview' | 'lighting' | 'keymap' | 'macros' | 'profiles' | 'settings'
+
+/** Aydınlatma sayfasının sol paneli: sahneler, efekt kütüphanesi, klavyenin kendi efekti */
+export type LeftTab = 'scenes' | 'effects' | 'keyboard'
 
 /** Klavye önizlemesinde tuş seçimi: katmanın tuşları ya da "Tuş grupları" efektinde bir grubun tuşları */
 export type Picking = { layer: string; group: number | null }
@@ -31,6 +47,9 @@ export type AppState = {
   selectedLayer: string | null
   picking: Picking | null
   toast: { id: number; text: string } | null
+  hardware: HardwareState
+  leftTab: LeftTab
+  settings: SettingsState
 }
 
 const HISTORY = 120
@@ -46,9 +65,74 @@ export const useApp = create<AppState>(() => ({}) as AppState)
 let brightnessTimer = 0
 let brightnessPending: number | null = null
 let toastTimer = 0
+let hwTimer = 0
+let hwPending: HardwareChanges | null = null
+
+/** donanım efektinin değişikliğini arayüzde hemen göster (arka uç yarım saniye sonra klavyeye yazar) */
+function applyHardware(hw: HardwareState, c: HardwareChanges): HardwareState {
+  const effect = c.effect ?? hw.effect
+  const effects = hw.effects.map((e) => {
+    if (e.id !== effect || !e.settings) return e
+    const s: HwEffectSettings = { ...e.settings }
+    if (c.brightness !== undefined) s.brightness = c.brightness
+    if (c.speed !== undefined) s.speed = c.speed
+    if (c.colorful !== undefined) s.colorful = c.colorful
+    if (c.color !== undefined) {
+      s.color = c.color
+      s.colorful = false
+    }
+    return { ...e, settings: s }
+  })
+  return { ...hw, effect, effects, pending: true }
+}
 
 export const actions = {
   setPage: (page: Page) => useApp.setState({ page, picking: null }),
+  setLeftTab: (leftTab: LeftTab) => useApp.setState({ leftTab }),
+
+  /** klavyenin kendi efekti: seç ya da ayarla. Renk seçici sürüklenirken çok sık çağrılır: arka uca en fazla
+   *  ~16 kez/sn gider, değişiklikler birleşir, son değer kaybolmaz. */
+  setHardware(changes: HardwareChanges) {
+    useApp.setState((s) => ({ hardware: applyHardware(s.hardware, changes) }))
+    hwPending = { ...(hwPending ?? {}), ...changes }
+    if (hwTimer) return
+    const flush = () => {
+      if (hwPending === null) {
+        hwTimer = 0
+        return
+      }
+      const c = hwPending
+      hwPending = null
+      bridge.call('hardware.set', { changes: c }).then(
+        (hardware) => {
+          if (!hwTimer && hwPending === null) useApp.setState({ hardware })
+        },
+        (e) => {
+          actions.toast(e)
+          // reddedildi: arayüzdeki iyimser değişikliği geri al
+          void bridge.call('hardware.get').then((hardware) => useApp.setState({ hardware }))
+        },
+      )
+      hwTimer = window.setTimeout(flush, 60)
+    }
+    flush()
+  },
+
+  refreshHardware() {
+    void bridge.call('hardware.refresh')
+  },
+
+  /** uygulama ayarları: arayüzde hemen, reddedilirse geri alınır */
+  async setSettings(changes: SettingsChanges) {
+    const before = useApp.getState().settings
+    useApp.setState({ settings: { ...before, ...changes } })
+    try {
+      useApp.setState({ settings: await bridge.call('settings.set', { changes }) })
+    } catch (e) {
+      actions.toast(e)
+      useApp.setState({ settings: await bridge.call('settings.get') })
+    }
+  },
   setHover: (hoverKey: string | null, hoverColor: string | null = null) => useApp.setState({ hoverKey, hoverColor }),
   setHoverColor: (hoverColor: string | null) => useApp.setState({ hoverColor }),
 
@@ -116,8 +200,16 @@ export async function boot(): Promise<void> {
     selectedLayer: null,
     picking: null,
     toast: null,
+    hardware: snap.hardware,
+    leftTab: 'scenes',
+    settings: snap.settings,
   })
+  bridge.on('settings', (settings) => useApp.setState({ settings }))
   if (!bridge.mock) void editor.load(snap.lighting.preset)
+  // değiştirirken arka uçtan dönen ara durum seçiciyi geri çekmesin: yazma bitince son durum zaten gelir
+  bridge.on('hardware', (hardware) => {
+    if (!hwTimer && hwPending === null) useApp.setState({ hardware })
+  })
   bridge.on('device', (device) => useApp.setState({ device }))
   bridge.on('link', (link) =>
     useApp.setState((s) => ({

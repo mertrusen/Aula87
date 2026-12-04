@@ -1,15 +1,16 @@
 /** Katman tuş seçimi: grup adları, tuş listeleri ve ikisinin karışımı arasında çeviri. */
 import type { KeySel } from '../bridge/types'
+import { t, tk } from '../i18n'
 import { keyName, type Geometry } from './geometry'
 
 // yazısız tuşlar için kısa ad (liste özetinde)
-const SHORT: Record<string, string> = { Space: 'Boşluk', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }
+const SHORT: Record<string, string> = { Space: tk('Boşluk'), ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }
 
 /** Tuş listesinin kısa özeti: "J K L", uzunsa "Q W E R T +21". */
 export function keysSummary(ids: string[], geom: Geometry, max = 5): string {
   const short = (id: string) => {
     const k = geom.byId.get(id)
-    return SHORT[id] ?? (k ? k.label || keyName(k) : id)
+    return SHORT[id] ? t(SHORT[id]) : k ? k.label || keyName(k) : id
   }
   const head = ids.slice(0, max).map(short).join(' ')
   return ids.length > max ? `${head} +${ids.length - max}` : head

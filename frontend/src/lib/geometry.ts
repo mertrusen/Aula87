@@ -1,4 +1,5 @@
 import type { RawLayout } from '../bridge/types'
+import { t, tk } from '../i18n'
 
 export type KeyGeom = {
   id: string
@@ -49,21 +50,21 @@ export function toGeometry(raw: RawLayout): Geometry {
 /** Tuş adları: arayüzde gösterilecek okunur ad (ipucu ve Inspector için). */
 const NAMES: Record<string, string> = {
   Escape: 'Esc',
-  Backspace: 'Geri sil',
-  Tab: 'Sekme',
-  CapsLock: 'Büyük harf kilidi',
+  Backspace: tk('Geri sil'),
+  Tab: tk('Sekme'),
+  CapsLock: tk('Büyük harf kilidi'),
   Enter: 'Enter',
-  ShiftLeft: 'Sol Shift',
-  ShiftRight: 'Sağ Shift',
-  ControlLeft: 'Sol Ctrl',
-  ControlRight: 'Sağ Ctrl',
-  AltLeft: 'Sol Alt',
-  AltRight: 'Sağ Alt (AltGr)',
+  ShiftLeft: tk('Sol Shift'),
+  ShiftRight: tk('Sağ Shift'),
+  ControlLeft: tk('Sol Ctrl'),
+  ControlRight: tk('Sağ Ctrl'),
+  AltLeft: tk('Sol Alt'),
+  AltRight: tk('Sağ Alt (AltGr)'),
   MetaLeft: 'Windows',
-  ContextMenu: 'Menü',
+  ContextMenu: tk('Menü'),
   Fn: 'Fn',
-  Space: 'Boşluk',
-  PrintScreen: 'Ekran görüntüsü',
+  Space: tk('Boşluk'),
+  PrintScreen: tk('Ekran görüntüsü'),
   ScrollLock: 'Scroll Lock',
   Pause: 'Pause',
   Insert: 'Insert',
@@ -72,12 +73,12 @@ const NAMES: Record<string, string> = {
   End: 'End',
   PageUp: 'Page Up',
   PageDown: 'Page Down',
-  ArrowUp: 'Yukarı ok',
-  ArrowDown: 'Aşağı ok',
-  ArrowLeft: 'Sol ok',
-  ArrowRight: 'Sağ ok',
+  ArrowUp: tk('Yukarı ok'),
+  ArrowDown: tk('Aşağı ok'),
+  ArrowLeft: tk('Sol ok'),
+  ArrowRight: tk('Sağ ok'),
 }
 
 export function keyName(k: KeyGeom): string {
-  return NAMES[k.id] ?? k.label
+  return NAMES[k.id] ? t(NAMES[k.id]) : k.label
 }

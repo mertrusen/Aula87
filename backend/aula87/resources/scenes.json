@@ -24,6 +24,14 @@
    {"id": "l1", "type": "solid", "params": {"color": "#101010"}},
    {"id": "l2", "type": "breathing", "params": {"colors": ["#56B4E9"], "period": 3.0, "min": 0.05}}
   ]},
+  {"id": "equalizer", "name": "Ekolayzır", "hint": "Çalan müziğin spektrumu, bastan tize", "layers": [
+   {"id": "l1", "type": "solid", "params": {"color": "#060A16"}},
+   {"id": "l2", "type": "spectrum", "params": {"colors": ["#0072B2", "#56B4E9", "#F0E442", "#E69F00"], "gain": 1.0, "fall": 0.45, "peaks": true, "mirror": false}}
+  ]},
+  {"id": "soundpulse", "name": "Ses nabzı", "hint": "Müzikle parlar, bas vuruşunda halka yayılır", "layers": [
+   {"id": "l1", "type": "solid", "params": {"color": "#05070D"}},
+   {"id": "l2", "type": "soundPulse", "params": {"colors": ["#0072B2", "#CC79A7", "#E69F00", "#56B4E9"], "gain": 1.0, "glow": 0.12, "rings": true, "center": [0.5, 0.62]}}
+  ]},
   {"id": "edit", "name": "Kurgu", "hint": "J K L oynatma, I O giriş-çıkış, boşluk oynat", "layers": [
    {"id": "l1", "type": "solid", "params": {"color": "#16181D"}},
    {"id": "l2", "type": "groupColors", "params": {"groups": [

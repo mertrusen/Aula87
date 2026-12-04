@@ -18,7 +18,8 @@ import { DropdownMenu, Popover } from 'radix-ui'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { HexColorPicker } from 'react-colorful'
 import type { KeyGroup, LayerSpec, ParamSchema, ParamValue } from '../../bridge/types'
-import { fmt } from '../../lib/format'
+import { t, tx } from '../../i18n'
+import { pct } from '../../lib/format'
 import { expandKeys, keysSummary, keysTitle, selectionKind } from '../../lib/keys'
 import { editor } from '../../store/editor'
 import { useApp } from '../../store/app'
@@ -58,7 +59,7 @@ export function ColorPicker({ value, onChange }: { value: string; onChange: (v: 
         <input
           value={text}
           spellCheck={false}
-          aria-label="Renk kodu"
+          aria-label={t('Renk kodu')}
           onChange={(e) => setText(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => e.key === 'Enter' && commit()}
@@ -120,7 +121,7 @@ function Swatch({
           ref={setNodeRef}
           {...attributes}
           {...listeners}
-          aria-label={`Renk ${color}`}
+          aria-label={t('Renk {c}', { c: color })}
           className={`size-[26px] shrink-0 rounded-sm border border-black/50 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.06)] outline-offset-2 data-[state=open]:outline data-[state=open]:outline-1 data-[state=open]:outline-tally ${
             isDragging ? 'z-10 scale-110' : ''
           }`}
@@ -133,7 +134,7 @@ function Swatch({
           {onRemove && (
             <Popover.Close asChild>
               <Button icon={TrashIcon} className="mt-2.5 w-full justify-center" onClick={onRemove}>
-                Bu rengi çıkar
+                {t('Bu rengi çıkar')}
               </Button>
             </Popover.Close>
           )}
@@ -187,13 +188,13 @@ export function PaletteField({
             ))}
           </SortableContext>
         </DndContext>
-        {value.length < max && <IconButton icon={PlusIcon} label="Renk ekle" onClick={add} className="border border-dashed border-line-strong" />}
+        {value.length < max && <IconButton icon={PlusIcon} label={t('Renk ekle')} onClick={add} className="border border-dashed border-line-strong" />}
         <div className="flex-1" />
         <DropdownMenu.Root>
-          <Tip label="Hazır palet" side="bottom">
+          <Tip label={t('Hazır palet')} side="bottom">
             <DropdownMenu.Trigger asChild>
               <button
-                aria-label="Hazır palet"
+                aria-label={t('Hazır palet')}
                 className="flex h-[26px] items-center gap-1 rounded-md px-1.5 text-muted hover:bg-hover hover:text-text data-[state=open]:bg-hover"
               >
                 <PaletteIcon size={16} weight="light" />
@@ -203,14 +204,14 @@ export function PaletteField({
           </Tip>
           <DropdownMenu.Portal>
             <DropdownMenu.Content align="end" sideOffset={4} className={`${menuContent} w-[220px]`}>
-              <div className="label px-2 pb-1 pt-1.5">Hazır paletler</div>
+              <div className="label px-2 pb-1 pt-1.5">{t('Hazır paletler')}</div>
               {palettes.map((p) => (
                 <DropdownMenu.Item
                   key={p.id}
                   onSelect={() => onChange(fitPalette(p.colors, min, max))}
                   className="flex cursor-default flex-col gap-1 rounded-md px-2 py-1.5 outline-none data-[highlighted]:bg-hover"
                 >
-                  <span className="text-sm text-dim">{p.name}</span>
+                  <span className="text-sm text-dim">{tx(p.name)}</span>
                   <span className="h-[8px] rounded-xs border border-black/40" style={{ background: gradientCss(p.colors) }} />
                 </DropdownMenu.Item>
               ))}
@@ -241,7 +242,7 @@ export function NumberField({ p, value, onChange }: { p: ParamSchema; value: num
       max={hi}
       step={step}
       pxPerStep={Math.min(12, Math.max(0.6, 260 / steps))}
-      format={(v) => formatValue(v, digits, p.unit)}
+      format={(v) => formatValue(v, digits, p.unit && tx(p.unit))}
       onChange={(v) => onChange(isInt ? Math.round(v / scale) : Number((v / scale).toFixed(digits + 2)))}
     />
   )
@@ -265,7 +266,7 @@ function Dial({ value, onChange }: { value: number; onChange: (v: number) => voi
       viewBox="-20 -20 40 40"
       className="size-[34px] shrink-0 cursor-grab touch-none active:cursor-grabbing"
       role="slider"
-      aria-label="Yön"
+      aria-label={t('Yön')}
       aria-valuenow={value}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId)
@@ -337,7 +338,7 @@ export function PointField({ value, onChange }: { value: number[]; onChange: (v:
         }}
         onPointerMove={(e) => e.buttons & 1 && set(e)}
         role="slider"
-        aria-label="Merkez"
+        aria-label={t('Merkez')}
       >
         {geom.keys.map((k) => (
           <rect key={k.id} x={k.x + 0.08} y={k.y + 0.08} width={k.w - 0.16} height={k.h - 0.16} rx={0.12} fill="#262624" />
@@ -348,14 +349,14 @@ export function PointField({ value, onChange }: { value: number[]; onChange: (v:
       </svg>
       <div className="flex items-center justify-between">
         <span className="num text-xs text-muted">
-          x %{fmt(x * 100)} · y %{fmt(y * 100)}
+          x {pct(x * 100, 0)} · y {pct(y * 100, 0)}
         </span>
         <button
           onClick={() => onChange([0.5, 0.5])}
           className="flex items-center gap-1 rounded-sm px-1 text-xs text-muted hover:text-text"
         >
           <CrosshairIcon size={12} weight="light" />
-          Ortala
+          {t('Ortala')}
         </button>
       </div>
     </div>
@@ -423,7 +424,7 @@ export function GroupsField({ layer, value, onChange }: { layer: LayerSpec; valu
           >
             <Popover.Root>
               <Popover.Trigger asChild>
-                <button aria-label={`Grup ${i + 1} rengi`} className="h-[18px] w-[26px] shrink-0 rounded-xs border border-black/50" style={{ background: g.color }} />
+                <button aria-label={t('Grup {n} rengi', { n: i + 1 })} className="h-[18px] w-[26px] shrink-0 rounded-xs border border-black/50" style={{ background: g.color }} />
               </Popover.Trigger>
               <Popover.Portal>
                 <Popover.Content side="left" align="start" sideOffset={10} collisionPadding={8} className={popover}>
@@ -431,21 +432,21 @@ export function GroupsField({ layer, value, onChange }: { layer: LayerSpec; valu
                 </Popover.Content>
               </Popover.Portal>
             </Popover.Root>
-            <span className="num min-w-0 flex-1 truncate text-xs text-dim" title={n ? `${n} tuş: ${keysTitle(ids, geom)}` : undefined}>
-              {n === 0 ? 'tuş yok' : keysSummary(ids, geom)}
+            <span className="num min-w-0 flex-1 truncate text-xs text-dim" title={n ? `${t('{n} tuş', { n })}: ${keysTitle(ids, geom)}` : undefined}>
+              {n === 0 ? t('tuş yok') : keysSummary(ids, geom)}
             </span>
             <button
               onClick={() => (active ? editor.stopPicking() : editor.startPicking(layer.id, i))}
               className={`flex h-[22px] items-center gap-1 rounded-sm px-1.5 text-xs ${active ? 'text-tally' : 'text-muted hover:bg-hover hover:text-text'}`}
             >
               {active ? <CheckIcon size={12} /> : <SelectionIcon size={13} weight="light" />}
-              {active ? 'Bitti' : 'Tuşları seç'}
+              {active ? t('Bitti') : t('Tuşları seç')}
             </button>
             {value.length > 1 && (
               <IconButton
                 icon={XIcon}
                 size={12}
-                label="Grubu sil"
+                label={t('Grubu sil')}
                 className="size-[22px]"
                 onClick={() => {
                   if (active) editor.stopPicking()
@@ -462,7 +463,7 @@ export function GroupsField({ layer, value, onChange }: { layer: LayerSpec; valu
           className="flex h-[26px] items-center justify-center gap-1.5 rounded-md border border-dashed border-line-strong text-sm text-muted hover:text-text"
         >
           <PlusIcon size={13} />
-          Grup ekle
+          {t('Grup ekle')}
         </button>
       )}
     </div>
@@ -487,24 +488,24 @@ export function KeysField({ layer }: { layer: LayerSpec }) {
       <div className="flex flex-wrap gap-1">
         {groups.map((g) => (
           <Chip key={g.id} on={kind === g.id} onClick={() => choose(g.id)}>
-            {g.name}
+            {tx(g.name)}
           </Chip>
         ))}
         <Chip on={kind === 'custom'} onClick={() => (active ? editor.stopPicking() : editor.startPicking(layer.id))}>
           <SelectionIcon size={12} weight="light" />
-          {kind === 'custom' ? `Özel · ${n}` : 'Özel…'}
+          {kind === 'custom' ? `${t('Özel')} · ${n}` : t('Özel…')}
         </Chip>
       </div>
       {active ? (
         <div className="flex items-center justify-between gap-2 rounded-md border border-tally/40 bg-tally/5 px-2 py-1.5">
-          <span className="text-xs text-dim">Klavyede tıkla ya da kutuyla seç.</span>
+          <span className="text-xs text-dim">{t('Klavyede tıkla ya da kutuyla seç.')}</span>
           <Button primary icon={CheckIcon} onClick={() => editor.stopPicking()}>
-            Bitti
+            {t('Bitti')}
           </Button>
         </div>
       ) : (
         kind === 'custom' &&
-        n === 0 && <span className="text-xs text-muted">Hiç tuş seçili değil: katman görünmez.</span>
+        n === 0 && <span className="text-xs text-muted">{t('Hiç tuş seçili değil: katman görünmez.')}</span>
       )}
     </div>
   )
@@ -545,8 +546,8 @@ export function ParamRow({
           text
         )}
         {modified && onReset && (
-          <Tip label="Varsayılana döndür" side="top">
-            <button aria-label="Varsayılana döndür" onClick={onReset} className="shrink-0 rounded-xs p-0.5 text-faint hover:text-tally">
+          <Tip label={t('Varsayılana döndür')} side="top">
+            <button aria-label={t('Varsayılana döndür')} onClick={onReset} className="shrink-0 rounded-xs p-0.5 text-faint hover:text-tally">
               <ArrowCounterClockwiseIcon size={11} />
             </button>
           </Tip>
@@ -582,7 +583,7 @@ export function ParamField({
       control = <NumberField p={p} value={value as number} onChange={onChange} />
       break
     case 'enum':
-      control = <EnumField options={p.options ?? []} value={value as string} onChange={onChange} />
+      control = <EnumField options={(p.options ?? []).map((o) => ({ ...o, label: tx(o.label) }))} value={value as string} onChange={onChange} />
       break
     case 'bool':
       control = (
@@ -603,8 +604,8 @@ export function ParamField({
   }
   return (
     <ParamRow
-      label={p.label}
-      hint={p.hint}
+      label={tx(p.label)}
+      hint={p.hint ? tx(p.hint) : undefined}
       wide={WIDE.has(p.kind)}
       modified={!sameValue(value, p.default)}
       onReset={() => onChange(structuredClone(p.default))}

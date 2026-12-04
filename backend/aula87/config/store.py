@@ -18,6 +18,20 @@ from ..paths import config_dir
 log = logging.getLogger(__name__)
 
 
+LANGUAGES = ("auto", "tr", "en")
+# klavyedeki harf baskısı (önizlemede görünen): ABD, ABD dizilimi + Türkçe Q harfleri, Türkçe F
+LEGENDS = ("auto", "us", "tr-q", "tr-f")
+
+
+class Profile(BaseModel):
+    """Program öne gelince açılan sahne."""
+    model_config = ConfigDict(extra="ignore")
+
+    exe: str = Field(min_length=1, max_length=260)     # küçük harfle, ör. "afterfx.exe"
+    name: str = Field("", max_length=80)
+    scene: str = Field(min_length=1)
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="ignore", validate_assignment=True)
 
@@ -25,6 +39,10 @@ class Settings(BaseModel):
     scene: str = "wave"
     brightness: float = Field(1.0, ge=0.0, le=1.0)
     close_to_tray: bool = True
+    language: str = Field("auto", pattern="^(auto|tr|en)$")
+    legends: str = Field("auto", pattern="^(auto|us|tr-q|tr-f)$")
+    profiles_enabled: bool = True
+    profiles: list[Profile] = Field(default_factory=list)
 
 
 class SettingsStore:

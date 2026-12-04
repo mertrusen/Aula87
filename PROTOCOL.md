@@ -7,11 +7,33 @@ Kaynak: OpenRGB #5166 (AULA F99, aynı dongle). F87 üzerinde 2026-12-03'te doğ
 - Komut kanalı: interface 1, usage_page `0xFF02`, usage `0x0002` (Col01)
 - Diğer üretici kanalı: usage_page `0xFF04` (Col06), henüz kullanılmadı
 - Gönderme yolu: düz HID output report (`hid.write(pkt)`), report ID öneki yok, `0x13` paketin ilk byte'ı
-- Kablolu mod (USB kablo) başka bir cihaz olarak görünür: VID `258A` PID `010C`, "BY Tech" "Gaming Keyboard" (resmi
-  uygulamanın KB.ini'si: `VID/PID` kablolu, `VID_Wireless/PID_Wireless` dongle). Arayüzü farklı: `0xFF02` kanalı yok,
-  üretici kanalları `0xFF00` (MI_01 Col03/05/06). Protokolü çözülmedi, uygulama bu modu desteklemiyor; bu cihaza paket
-  gönderme. (2026-12-04, VMware'de deneyen bir arkadaşın listesinden)
-- Kablolu mod (USB kablosu): VID `258A` PID `010C`, "BY Tech / Gaming Keyboard" (resmi uygulamanın KB.ini'si: `VID/PID` kablolu, `VID_Wireless/PID_Wireless` = dongle). Üretici kanalları interface 1'de usage_page `0xFF00` (Col03/05/06), `0xFF02` yok. Protokolü **doğrulanmadı**: dongle paketlerini kablolu cihaza gönderme (VID `258A` Sinowealth; yanlış feature report'lar ayarları bozabilir ya da yükleyici moduna sokabilir). Uygulama yalnızca dongle ile konuşur.
+- Dongle'ın `0xFF04` kanalında 8 byte'lık feature report 6 var (HidP_GetCaps ile ölçüldü), kullanılmıyor.
+- Kablolu mod ayrı bir cihaz: aşağıda "Kablolu bağlantı".
+
+## Kablolu bağlantı (USB kablosu): F87'de doğrulanmadı
+Kablo takılınca klavye başka bir cihaz olarak görünür: VID `258A` PID `010C`, "BY Tech / Gaming Keyboard" (resmi
+uygulamanın KB.ini'si: `VID/PID` kablolu, `VID_Wireless/PID_Wireless` dongle). `0xFF02` kanalı yok; üretici kanalları
+interface 1'de usage_page `0xFF00` (Col03/05/06). Bu PC'de kablo hiç takılmadı, aşağıdakiler kaynaktan.
+
+Kaynak: OpenRGB MR 3062 ("Sinowealth 010C", aynı VID/PID'li AULA klavyeler). Kanal: interface 1, usage_page `0xFF00`,
+usage `0x0001`, **feature report ID 6, 520 byte** (ID dahil).
+
+| İş | Rapor | Not |
+|---|---|---|
+| Model sor | `06 82 01 00 01 00 06 00 …` (520 B) gönder, sonra `get_feature_report(6, 520)` | Cevap `06 82 …`, byte 8–13 dongle'daki Psd ile aynı biçim, model = byte 13 |
+| Tuş tuş renk | `[1]=08 [4]=01 [6..7]=017A` (378 = 126 LED × 3), RGB `8 + 3·LED`'den | Tek rapor = tam kare, toplam yok. Akış kesilince klavye kendi efektine döner, ~150 ms'de bir tekrar gerekiyor |
+
+Uygulamanın güvenlik kapıları (`device/wired.py`, `worker._connect_wired`):
+1. Kanalın rapor biçimi Windows'tan okunur (HidP_GetCaps). Feature report 520 byte ve ID 6 değilse **hiçbir şey
+   gönderilmez**.
+2. Yalnızca model sorusu gönderilir. Cevaptaki model `MODELS` içinde değilse (F87 Pro `0x0B`, F87 `0x8F`, F87 Pro
+   Wired `0xA9`, KB.ini'lerin Psd'leri) başka hiçbir şey gönderilmez. 3 başarısız denemeden sonra cihaz çıkarılıp
+   takılana kadar bırakılır.
+3. Kablolu bağlantıda klavyenin kalıcı ayarlarına (efekt, renk, parlaklık) dokunulmaz: o komutların kablolu karşılığı
+   bilinmiyor. Yalnızca canlı kare gönderilir.
+
+Kablolu bağlantı varken uygulama kabloyu seçer (paket kaybı yok, renk sınırı yok, ~30 kare/sn). Kablo çıkınca dongle'a
+döner.
 
 ## Paket (20 byte)
 | Byte | Anlam |
@@ -89,8 +111,8 @@ Bu bloklar kalıcı ayar. Saniyede birçok kez yazma; animasyon için `0x88` kul
 ## Bilinmeyen
 - Renk bloğunun geri kalanı (diğer efektlerin renkleri), ayar bloğunun diğer alanları
 - Renk bloğunu okuma komutu
-- Tuş atama, makro komutları (ayrı kayıt gerekecek)
-- Yan barların (sol/sağ) ve yön tuşlarının üstündeki barın LED'leri: `0x88` mod `0x10` bunları etkilemiyor. Ayrı LED index'leri (102–127?) ya da ayrı bir kanal olabilir.
+- Tuş atama, makro komutları. Resmi uygulama atamaları klavyenin hafızasına yazıyor: uygulama kapalıyken de kalıyor (kullanıcının numpad ataması böyle). Komutlar kaydedilmedi; Aula87 hiçbir atama komutu göndermiyor, yani resmi uygulamayla yapılan atamalar olduğu gibi kalıyor. Çözmek için: `tools/capture.ps1` açıkken resmi uygulamada tek bir tuşa atama yap, kaydet, kaldır; `tools/decode.py` ile zaman çizelgesi, `tools/blocks.py` ile blok farkı. Kayıt yazılan tuşları da içerdiği için analizden sonra silinmeli.
+- Yan barların (sol/sağ) ve yön tuşlarının üstündeki barın LED'leri: `0x88` mod `0x10` ile tuşların LED numaraları gönderildiğinde bunlar efekt renginde kalıyor. Adaylar haritada tuşu olmayan numaralar: 6, 23, 29, 41, 47, 70, 71, 75–77, 87, 88, 93, 99, 100, 102–125 (KB.ini 0..101 arasını 87 tuşa veriyor; kablolu protokolde 126 LED yuvası var). Ayrı bir kanal da olabilir. `tools/side_led_probe.py` bu numaraları bilinen kare komutuyla tek tek beyaz yakıyor (yeni komut yok); klavyeye bakarak çalıştırılmalı, yanan barın numarası buraya yazılmalı.
 
 ## Tuş tuş renk (`0x88` mod `0x10`), doğrulandı
 `python f87.py keys FFFFFF:0 0000FF:14,9,15,21 --hold 30` → ESC beyaz, WASD mavi.

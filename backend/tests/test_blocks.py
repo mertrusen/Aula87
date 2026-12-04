@@ -51,3 +51,20 @@ def test_color_block_fixed_rgb():
     assert c.data[21:24] == b"\x00\x00\xff"
     assert c.fixed_rgb == (0, 0, 255)
     assert c.data[-6:-4] == b"\x5a\xa5"
+
+
+def test_color_block_is_a_palette_per_effect():
+    """Resmi uygulamanın yazdığı blok: efekt e'nin 7 renklik paleti 21*e'de. Varsayılan palet kırmızı, yeşil, mavi,
+    sarı, mor, camgöbeği, beyaz; ilk renk efektin "seçilen rengi" (Fixed_on'da doğrulandı)."""
+    c = ColorBlock((DATA / "colors_last.bin").read_bytes())
+    default = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255), (0, 255, 255), (255, 255, 255)]
+    assert c.palette(1) == default                  # Fixed_on: ilk renk kırmızı (f87.py fixed FF0000 ile yazıldı)
+    assert c.palette(2) == default
+    assert c.palette(5)[0] == (255, 255, 255) and c.palette(5)[1:] == default[1:]   # resmi uygulamada değiştirilmiş
+    assert c.palette(8)[0] == (0xFE, 0xFB, 0xF1)
+    assert c.palette(13) == default and c.palette(14) == [(0, 0, 0)] * 7        # paletler 13'te bitiyor
+    c.set_color(4, (1, 2, 3), slot=6)
+    assert c.data[21 * 4 + 18:21 * 4 + 21] == b"\x01\x02\x03"
+    for bad in ((0, 0), (24, 0), (1, 7)):
+        with pytest.raises(ValueError):
+            c.color(*bad)

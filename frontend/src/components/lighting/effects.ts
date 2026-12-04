@@ -5,12 +5,14 @@ import {
   LeafIcon,
   SparkleIcon,
   SquareIcon,
+  WaveformIcon,
   WaveSineIcon,
   type Icon,
 } from '@phosphor-icons/react'
 import { useMemo } from 'react'
 import { bridge } from '../../bridge/api'
 import type { EffectSchema, LayerSpec, Preview } from '../../bridge/types'
+import { tx } from '../../i18n'
 import { useApp } from '../../store/app'
 
 export const CATEGORY_ICON: Record<string, Icon> = {
@@ -20,6 +22,7 @@ export const CATEGORY_ICON: Record<string, Icon> = {
   doga: LeafIcon,
   parilti: SparkleIcon,
   tepki: CursorClickIcon,
+  ses: WaveformIcon,
 }
 
 export function useEffects(): Map<string, EffectSchema> {
@@ -28,7 +31,7 @@ export function useEffects(): Map<string, EffectSchema> {
 }
 
 export function layerTitle(l: LayerSpec, e: EffectSchema | undefined): string {
-  return l.name || e?.name || l.type
+  return l.name || tx(e?.name) || l.type
 }
 
 /** Katmanın renkleri (şemadaki renk ve palet ayarları, grupların renkleri): katman şeridi için */

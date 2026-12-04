@@ -6,11 +6,34 @@ import { frameToHex } from '../lib/color'
 import { toGeometry } from '../lib/geometry'
 import { describeLayers, makeCtx, SceneRenderer, type SceneSpec } from '../lib/scenes'
 import type { Dispatch, Transport } from './api'
-import type { Catalog, DeviceState, LightingState, LinkState, Preset, RawLayout, Snapshot, StreamState } from './types'
+import type {
+  Catalog,
+  DeviceState,
+  HardwareState,
+  LightingState,
+  LinkState,
+  Preset,
+  RawLayout,
+  SettingsChanges,
+  SettingsState,
+  Snapshot,
+  StreamState,
+} from './types'
 
 const UNIFORM = new Set(['breathing', 'warm', 'dark'])
 /** sahte arka uçta efekt kataloğu yok: Aydınlatma sayfası bunun yerine geliştirme köprüsünü önerir */
 const EMPTY_CATALOG: Catalog = { effects: [], categories: [], palettes: [], blends: [], groups: [] }
+/** donanım efektleri de yok (Aydınlatma sayfası zaten geliştirme köprüsünü istiyor) */
+const NO_HARDWARE: HardwareState = {
+  known: false,
+  effect: null,
+  effects: [],
+  pending: false,
+  error: null,
+  offline: true,
+  supported: true,
+  note: null,
+}
 
 export function createMock(emit: Dispatch): Transport {
   const layout = rawLayout as unknown as RawLayout
@@ -35,10 +58,20 @@ export function createMock(emit: Dispatch): Transport {
     thumb: thumb(s),
   }))
 
-  let lighting: LightingState = { enabled: true, preset: 'wave', brightness: 1 }
+  let lighting: LightingState = { enabled: true, preset: 'wave', brightness: 1, profile: null }
+  let settings: SettingsState = {
+    language: 'auto',
+    legends: 'auto',
+    closeToTray: true,
+    startWithWindows: false,
+    autostartAvailable: false,
+    profilesEnabled: true,
+    profiles: [],
+    system: { language: navigator.language.startsWith('tr') ? 'tr' : 'en', legends: 'tr-q' },
+  }
   let renderer = new SceneRenderer(ctx, spec(lighting.preset))
   let t0 = performance.now()
-  const device: DeviceState = { connected: true, awake: true, model: 'AULA F87', modelId: 0x0b }
+  const device: DeviceState = { connected: true, awake: true, model: 'AULA F87 Pro', modelId: 0x0b, link: 'dongle' }
   const link: LinkState = { spacingMs: 7, lossPct: 0.4, probes: 0, lost: 0 }
   const stream: StreamState = { fps: 10.2, colors: 8, packets: 11, budget: 11, pps: 140 }
 
@@ -92,7 +125,19 @@ export function createMock(emit: Dispatch): Transport {
             lighting,
             presets,
             catalog: EMPTY_CATALOG,
+            hardware: NO_HARDWARE,
+            settings,
           } satisfies Snapshot
+        case 'hardware.get':
+          return NO_HARDWARE
+        case 'settings.get':
+          return settings
+        case 'settings.set':
+          settings = { ...settings, ...((p.changes ?? {}) as SettingsChanges) }
+          emit('settings', settings)
+          return settings
+        case 'system.programs':
+          return ['afterfx.exe', 'chrome.exe', 'resolve.exe']
         case 'layout':
           return layout
         case 'lighting.setPreset':

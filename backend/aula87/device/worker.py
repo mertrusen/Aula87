@@ -20,8 +20,13 @@
   Art arda iki sorgu kaybolursa akış kısa süre durdurulup temiz bir sorgu atılır: o da cevapsızsa klavye uykuda ya da
   menzil dışında (dongle paketleri yine kabul eder) -> `awake` False, aralığa dokunulmaz, saniyede bir sorulur.
 - Bağlantı (dongle) koparsa kapanır, RESCAN aralığında yeniden dener.
-Olaylar: device.connected {model, awake}, device.disconnected {reason}, device.status {raw}, device.stats {...},
-         device.link {awake, spacing_ms, probes, lost, loss_pct}
+- Kablolu bağlantı (wired.py): klavye USB kablosuyla bağlıysa ve tanınırsa alıcının yerine o kullanılır (kayıp yok,
+  kare tek rapor). Ayrı bir bekçi thread'i WIRED_SCAN'de bir cihaz listesine bakar: kablo takılınca alıcıdan kabloya,
+  çıkınca alıcıya geçilir. Tanınmayan kablolu cihaz WIRED_TRIES denemeden sonra (biçimi uymuyorsa hemen) bırakılır,
+  çıkarılıp takılınca yeniden denenir.
+Olaylar: device.connected {model, awake, link}, device.disconnected {reason}, device.status {raw},
+         device.stats {...}, device.link {awake, spacing_ms, probes, lost, loss_pct, link}
+         (link: "dongle" alıcı, "wired" USB kablosu)
 """
 from __future__ import annotations
 
@@ -36,6 +41,7 @@ from typing import Any, Callable, Protocol
 
 from ..events import EventBus
 from . import protocol as P
+from . import wired
 from .transport import MIN_GAP, Device, NotFound, sleep_until
 
 log = logging.getLogger(__name__)
@@ -59,10 +65,16 @@ SPACING_MIN = MIN_GAP     # 7.5 ms (gerçekte ~8): iyi koşulda ölçülen kayı
 SPACING_START = SPACING_MIN   # en hızlıdan başla: kayıp olursa hat bekçisi birkaç saniyede açar (8 ms'den inmek ~75 sn)
 SPACING_MAX = 0.014
 COARSE_WAIT = 0.016       # Event.wait Windows'ta ~15.6 ms adımlarla uyanır; son kısmı time.sleep ile bekle
+WIRED_SCAN = 2.0          # kablolu klavye takıldı/çıktı mı, bu aralıkla bakılır
+WIRED_TRIES = 3           # tanıma sorusuna cevap vermeyen kablolu cihaz bu kadar denemeden sonra bırakılır
 
 Job = Callable[[Device], Any]
 QUERY = P.query(P.CMD_MODEL)
 REPLIES = (P.CMD_MODEL, P.CMD_STATUS)
+
+
+class LinkChange(Exception):
+    """Bağlantı yolu değişiyor (kablo takıldı/çıkarıldı): mevcut bağlantı kapanır, yeniden bağlanılır."""
 
 
 class FrameSource(Protocol):
@@ -139,9 +151,12 @@ class DeviceWorker(threading.Thread):
         self.spacing = self.link.spacing
         self.packet_time = self.spacing   # ölçülen gerçek paket aralığı (uyku zamanlayıcısı biraz geç uyanır)
         self._pace_reset = False          # sahne değişti: kare aralığı baştan hesaplanacak
-        self.connected = False            # dongle açık
+        self.connected = False            # dongle ya da kablolu klavye açık
+        self.kind: str | None = None      # bağlantı yolu: "dongle" ya da "wired"
         self.awake: bool | None = None    # klavye cevap veriyor mu (None: bilinmiyor)
         self.model_id: int | None = None
+        self._wired_scan: tuple[float, frozenset] = (0.0, frozenset())   # bekçinin son listesi: (an, yollar)
+        self._wired_tries: dict[bytes, int] = {}                          # tanınmayan kablolu cihaz -> deneme
         # istatistik
         self._pkts = 0
         self._frames = 0
@@ -179,7 +194,8 @@ class DeviceWorker(threading.Thread):
 
     # ---- thread ----------------------------------------------------------------------------------
     def run(self) -> None:
-        dev: Device | None = None
+        threading.Thread(target=self._watch_wired, name="WiredWatch", daemon=True).start()
+        dev = None
         while not self._stop.is_set():
             if dev is None:
                 dev = self._connect()
@@ -187,7 +203,14 @@ class DeviceWorker(threading.Thread):
                     self._stop.wait(RESCAN)
                     continue
             try:
-                self._loop(dev)
+                if dev.kind == "wired":
+                    self._loop_wired(dev)
+                else:
+                    self._loop(dev)
+            except LinkChange as e:
+                log.info("bağlantı yolu değişiyor: %s", e)
+                self._disconnect(dev, str(e))
+                dev = None
             except (OSError, IOError, ValueError) as e:
                 log.warning("cihaz hatası: %s", e)
                 self._disconnect(dev, str(e))
@@ -195,7 +218,25 @@ class DeviceWorker(threading.Thread):
         if dev is not None:
             self._disconnect(dev, "durduruldu")
 
-    def _connect(self) -> Device | None:
+    def _watch_wired(self) -> None:
+        """Bekçi: kablolu klavye takıldı/çıktı mı. Ayrı thread'de, çünkü cihaz takılıyken liste ~40 ms sürüyor
+        (hidapi bu sırada GIL'i bırakıyor, akış takılmıyor; ölçüldü). Cihaz yokken ~0.5 ms."""
+        while not self._stop.wait(WIRED_SCAN):
+            try:
+                paths = frozenset(d["path"] for d in wired.candidates())
+            except Exception as e:
+                log.debug("kablolu cihaz listesi alınamadı: %s", e)
+                continue
+            self._wired_scan = (time.perf_counter(), paths)
+
+    def _wired_waiting(self) -> bool:
+        """Takılı ve henüz denenmesi bitmemiş bir kablolu klavye var mı."""
+        return any(self._wired_tries.get(p, 0) < WIRED_TRIES for p in self._wired_scan[1])
+
+    def _connect(self):
+        dev = self._connect_wired()
+        if dev is not None:
+            return dev
         try:
             dev = Device(min_gap=self.spacing)
             dev.drain()
@@ -205,13 +246,59 @@ class DeviceWorker(threading.Thread):
         except (OSError, IOError) as e:
             log.debug("bağlanılamadı: %s", e)
             return None
+        self.kind = "dongle"
         self.connected = True
         self.awake = self.model_id is not None
         log.info("bağlandı, model 0x%02X, klavye %s", self.model_id or 0, "uyanık" if self.awake else "cevap vermiyor")
-        self.bus.emit("device.connected", {"model": self.model_id, "awake": self.awake})
+        self.bus.emit("device.connected", {"model": self.model_id, "awake": self.awake, "link": "dongle"})
         return dev
 
-    def _disconnect(self, dev: Device, reason: str) -> None:
+    def _connect_wired(self) -> wired.WiredDevice | None:
+        """Kabloyla bağlı klavyeyi dener. Göndermeden önce rapor biçimine bakılır (salt okuma); biçim uymuyorsa ya da
+        tanıma cevabındaki model F87 ailesinden değilse cihaza başka hiçbir şey gönderilmez."""
+        try:
+            paths = [d["path"] for d in wired.candidates()]
+        except Exception as e:
+            log.debug("kablolu cihaz listesi alınamadı: %s", e)
+            return None
+        self._wired_scan = (time.perf_counter(), frozenset(paths))
+        for p in [p for p in self._wired_tries if p not in paths]:
+            del self._wired_tries[p]                  # çıkarıldı: yeniden takılınca baştan denenir
+        for path in paths:
+            tries = self._wired_tries.get(path, 0)
+            if tries >= WIRED_TRIES:
+                continue
+            caps = wired.report_caps(path)
+            if caps is None or not caps.ok:
+                log.warning("kablolu klavye: rapor biçimi bu protokole uymuyor (%s), hiçbir şey gönderilmedi", caps)
+                self._wired_tries[path] = WIRED_TRIES
+                continue
+            try:
+                dev = wired.WiredDevice(path)
+            except (OSError, IOError) as e:
+                log.warning("kablolu klavye açılamadı: %s", e)
+                self._wired_tries[path] = tries + 1
+                continue
+            try:
+                psd = dev.psd()
+            except (OSError, IOError) as e:
+                log.warning("kablolu klavye tanıma sorusuna cevap vermedi (%d. deneme): %s", tries + 1, e)
+                dev.close()
+                self._wired_tries[path] = tries + 1
+                continue
+            if psd[5] not in wired.MODELS:
+                log.warning("kablolu klavye tanınmadı (Psd %s): başka bir şey gönderilmedi", psd.hex(" "))
+                dev.close()
+                self._wired_tries[path] = WIRED_TRIES
+                continue
+            self._wired_tries.pop(path, None)
+            self.kind, self.connected, self.awake, self.model_id = "wired", True, True, psd[5]
+            log.info("kabloyla bağlandı: AULA %s (Psd %s)", wired.MODELS[psd[5]], psd.hex(" "))
+            self.bus.emit("device.connected", {"model": self.model_id, "awake": True, "link": "wired"})
+            return dev
+        return None
+
+    def _disconnect(self, dev, reason: str) -> None:
         log.info("bağlantı kapandı (%s): %d yazma, %d tanesi gecikmiş yazma yüzünden bekledi; sorgu %d, kayıp %d",
                  reason, dev.writes, dev.delayed, self.probes, self.probes_lost)
         try:
@@ -220,12 +307,13 @@ class DeviceWorker(threading.Thread):
             pass
         if self.connected:
             self.connected = False
+            self.kind = None
             self.bus.emit("device.disconnected", {"reason": reason})
 
     def _emit_link(self) -> None:
         self.bus.emit("device.link", {"awake": self.awake, "spacing_ms": round(self.spacing * 1000, 2),
                                       "probes": self.probes, "lost": self.probes_lost,
-                                      "loss_pct": round(self.link.loss_pct, 1)})
+                                      "loss_pct": round(self.link.loss_pct, 1), "link": self.kind})
 
     def _set_awake(self, value: bool) -> None:
         if self.awake == value:
@@ -279,6 +367,91 @@ class DeviceWorker(threading.Thread):
                 return
         sleep_until(until)
 
+    def _run_job(self, dev) -> bool:
+        """Kuyrukta iş varsa birini çalıştırır (True). OSError bağlantıyı koparır; diğer hatalar sadece işe döner."""
+        try:
+            _, _, job, fut = self._jobs.get_nowait()
+        except queue.Empty:
+            return False
+        if fut.set_running_or_notify_cancel():
+            try:
+                fut.set_result(job(dev))
+            except (OSError, IOError) as e:
+                fut.set_exception(e)
+                raise
+            except Exception as e:  # iş hatası bağlantıyı koparmaz
+                fut.set_exception(e)
+        return True
+
+    def _emit_stats(self, now: float, last_stats: float) -> None:
+        dt = now - last_stats
+        self.pps, self.fps_out = self._pkts / dt, self._frames / dt
+        self._pkts = self._frames = 0
+        self.bus.emit("device.stats", {"pps": round(self.pps), "fps": round(self.fps_out, 1),
+                                       "spacing_ms": round(self.spacing * 1000, 2), "awake": self.awake,
+                                       "probes": self.probes, "lost": self.probes_lost,
+                                       "loss_pct": round(self.link.loss_pct, 1), "link": self.kind})
+
+    def _loop_wired(self, dev: wired.WiredDevice) -> None:
+        """Kablolu akış: kare tek rapor, kayıp yok. Hat bekçisi, sorgu ve paket aralığı gerekmez; kare aralığı
+        1/max_fps (raporun gönderilmesi daha uzun sürüyorsa o). Değişmeyen kare KEEPALIVE'da bir tekrarlanır."""
+        last: list | None = None
+        last_send = 0.0
+        next_frame_at = 0.0
+        sent_id = -1
+        now = time.perf_counter()
+        last_stats = connected_at = now
+        while not self._stop.is_set():
+            if self._run_job(dev):
+                continue
+            now = time.perf_counter()
+            src = self.source
+            streaming = src is not None and src.active
+            if streaming:
+                if now >= next_frame_at:
+                    try:
+                        reports = src.next_frame(now)
+                    except Exception:
+                        log.exception("kare üretilemedi")
+                        reports = None
+                    if reports:
+                        start = now
+                        if reports != last or now - last_send >= KEEPALIVE:
+                            start = dev.send_frame(reports)
+                            self._pkts += len(reports)
+                            self._frames += 1
+                            last, last_send = reports, now
+                        next_frame_at = start + max(1.0 / max(1.0, src.max_fps), dev.send_time * len(reports))
+                    else:
+                        next_frame_at = now + 0.05
+            else:
+                last = None
+                frame, fid = self._frame, self._frame_id
+                # posta kutusundaki alıcı paketleri (sweep demosu) bu bağlantıda gönderilmez
+                if (frame and len(frame[0]) == wired.REPORT_LEN
+                        and (fid != sent_id or now - last_send >= KEEPALIVE)):
+                    dev.send_frame(frame)
+                    self._pkts += len(frame)
+                    self._frames += 1
+                    sent_id, last_send = fid, now
+            # kablo çıkarıldı mı: akış yokken gönderme hatası olmaz, bekçinin listesine bakılır
+            seen_at, paths = self._wired_scan
+            if seen_at > connected_at and dev.path not in paths:
+                raise LinkChange("kablolu klavye çıkarıldı")
+            now = time.perf_counter()
+            if now - last_stats >= STATS_EVERY:
+                self._emit_stats(now, last_stats)
+                last_stats = now
+            if streaming:
+                until = next_frame_at
+            elif self._frame:
+                until = last_send + KEEPALIVE
+            else:
+                until = now + 0.25
+            if not self._jobs.empty():
+                continue
+            self._wait(until)
+
     def _loop(self, dev: Device) -> None:
         dev.min_gap = self.spacing
         sent_id = -1
@@ -296,19 +469,7 @@ class DeviceWorker(threading.Thread):
         misses = 0
         while not self._stop.is_set():
             # 1) işler
-            try:
-                _, _, job, fut = self._jobs.get_nowait()
-            except queue.Empty:
-                job = None
-            if job is not None:
-                if fut.set_running_or_notify_cancel():
-                    try:
-                        fut.set_result(job(dev))
-                    except (OSError, IOError) as e:
-                        fut.set_exception(e)
-                        raise
-                    except Exception as e:  # iş hatası bağlantıyı koparmaz
-                        fut.set_exception(e)
+            if self._run_job(dev):
                 continue
 
             # 2) canlı kare (+ gerekirse arkasına sorgu)
@@ -401,17 +562,13 @@ class DeviceWorker(threading.Thread):
                     misses += 1
                     self._probe_result(dev, lost=True)     # klavye uyanık, sorgu yolda kayboldu
 
-            # 4) istatistik
+            # 4) istatistik; kablolu klavye takıldıysa ona geç (bekçinin listesi, burada liste çıkarılmaz)
             now = time.perf_counter()
             if now - last_stats >= STATS_EVERY:
-                dt = now - last_stats
-                self.pps, self.fps_out = self._pkts / dt, self._frames / dt
-                self._pkts = self._frames = 0
+                self._emit_stats(now, last_stats)
                 last_stats = now
-                self.bus.emit("device.stats", {"pps": round(self.pps), "fps": round(self.fps_out, 1),
-                                               "spacing_ms": round(self.spacing * 1000, 2), "awake": self.awake,
-                                               "probes": self.probes, "lost": self.probes_lost,
-                                               "loss_pct": round(self.link.loss_pct, 1)})
+                if self._wired_waiting():
+                    raise LinkChange("kablolu klavye takıldı")
 
             # 5) bekle
             if streaming:

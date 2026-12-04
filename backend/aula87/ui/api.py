@@ -28,6 +28,9 @@ class Api:
             "lighting.setPreset": lambda p: app.set_scene(str(p["id"])),
             "lighting.setEnabled": lambda p: app.set_enabled(bool(p["enabled"])),
             "lighting.setBrightness": lambda p: app.set_brightness(float(p["value"])),
+            "hardware.get": lambda p: app.hardware.state(),
+            "hardware.set": lambda p: app.set_hardware(dict(p.get("changes") or {})),
+            "hardware.refresh": lambda p: app.hardware.refresh(),
             "effects.catalog": lambda p: app.catalog(),
             "effects.preview": lambda p: app.preview_effect(p),
             "effects.posters": lambda p: app.effect_posters(),
@@ -41,6 +44,9 @@ class Api:
             "layer.remove": lambda p: app.remove_layer(str(p["scene"]), str(p["layer"])),
             "layer.move": lambda p: app.move_layer(str(p["scene"]), str(p["layer"]), int(p["index"])),
             "layer.duplicate": lambda p: app.duplicate_layer(str(p["scene"]), str(p["layer"])),
+            "settings.get": lambda p: app.settings_state(),
+            "settings.set": lambda p: app.set_settings(dict(p.get("changes") or {})),
+            "system.programs": lambda p: app.programs(),
             "ui.ready": self._ready,
         }
 
@@ -103,7 +109,11 @@ class UiPusher(threading.Thread):
         self.ready.set()
 
     def tick(self) -> list:
-        """Bir gönderim turu; gönderilen paketi döndürür (testler için ayrı)."""
+        """Bir gönderim turu; gönderilen paketi döndürür (testler için ayrı).
+        Pencere gizliyken hiçbir şey gönderilmez (askıdaki sayfa uyanmasın): olaylar konu başına son haliyle bekler,
+        pencere görününce tek pakette gider."""
+        if not self.visible:
+            return []
         with self._lock:
             batch = list(self._pending.items())
             self._pending.clear()

@@ -2,6 +2,7 @@
 import type { Icon } from '@phosphor-icons/react'
 import { DropdownMenu, Switch, Tooltip } from 'radix-ui'
 import { forwardRef, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react'
+import { getLang } from '../i18n'
 import { fmt } from '../lib/format'
 
 /** adımın ondalık basamağı: 0.01 -> 2, 0.5 -> 1, 1 -> 0 */
@@ -161,7 +162,7 @@ export const MenuSeparator = () => <DropdownMenu.Separator className="my-1 h-px 
 export function formatValue(v: number, digits: number, unit?: string): string {
   const n = fmt(v, digits)
   if (!unit) return n
-  if (unit === '%') return `%${n}`
+  if (unit === '%') return getLang() === 'en' ? `${n}%` : `%${n}`
   if (unit === '×' || unit === '°') return `${n}${unit}`
   return `${n} ${unit}`
 }

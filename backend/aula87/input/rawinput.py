@@ -2,8 +2,8 @@
 
 Neden kanca (WH_KEYBOARD_LL) değil: kanca her tuşu Python'dan geçirir, sistem o sırada girişi bekletir. Raw Input
 olayları bize sonradan, eşzamansız gelir: yazmaya hiç gecikme eklemez, uygulama donsa bile klavye etkilenmez.
-RIDEV_INPUTSINK: pencere gizliyken/arka plandayken de gelir. Yalnızca AULA alıcısından (VID_3554) gelen tuşlar
-sayılır; dizüstünün kendi klavyesi ya da program içi SendInput efekti tetiklemez.
+RIDEV_INPUTSINK: pencere gizliyken/arka plandayken de gelir. Yalnızca AULA klavyeden gelen tuşlar sayılır (alıcı
+3554:FA09 ya da USB kablosu 258A:010C); dizüstünün kendi klavyesi ya da program içi SendInput efekti tetiklemez.
 
 Tuş, tarama koduyla tanınır (keycodes.py): klavye düzeni (Türkçe Q/F) değişse de doğru tuş yanar.
 """
@@ -35,6 +35,8 @@ RIDI_DEVICENAME = 0x20000007
 RIDEV_REMOVE = 0x00000001
 RIDEV_INPUTSINK = 0x00000100
 RI_KEY_BREAK = 1
+# tuşları sayılan klavyeler (cihaz adında geçen kimlik): 2.4 GHz alıcı ve USB kablosu
+KEYBOARDS = ("VID_3554&PID_FA09", "VID_258A&PID_010C")
 RI_KEY_E0 = 2
 RI_KEY_E1 = 4
 HWND_MESSAGE = W.HWND(-3)
@@ -94,11 +96,11 @@ kernel32.GetModuleHandleW.restype = W.HMODULE
 class RawKeyboard:
     """Arka plan iş parçacığında klavye dinler. on_key(tuş kimliği, basıldı mı); on_tick saniyede bir."""
 
-    def __init__(self, on_key: Callable[[str, bool], None], vendor: str | None = "VID_3554",
+    def __init__(self, on_key: Callable[[str, bool], None], vendors: tuple[str, ...] | None = KEYBOARDS,
                  on_tick: Callable[[], None] | None = None):
         self.on_key = on_key
         self.on_tick = on_tick
-        self.vendor = vendor.upper() if vendor else None
+        self.vendors = tuple(v.upper() for v in vendors) if vendors else None
         self.ok = False
         self.events = 0           # tanınan tuş olayı
         self.foreign = 0          # başka klavyeden gelen, sayılmayan olay
@@ -149,7 +151,7 @@ class RawKeyboard:
             user32.SetTimer(hwnd, 1, 1000, None)
             self.ok = True
             self._ready.set()
-            log.info("klavye dinleyicisi açık (%s)", self.vendor or "bütün klavyeler")
+            log.info("klavye dinleyicisi açık (%s)", ", ".join(self.vendors) if self.vendors else "bütün klavyeler")
             msg = W.MSG()
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 user32.DispatchMessageW(ctypes.byref(msg))
@@ -197,14 +199,20 @@ class RawKeyboard:
             self.on_key(code, not kb.Flags & RI_KEY_BREAK)
 
     def _accept(self, hdev) -> bool:
-        if self.vendor is None:
+        if self.vendors is None:
             return True
         if not hdev:                     # SendInput ile üretilen olaylar: cihazı yok
             return False
         ok = self._accept_cache.get(hdev)
         if ok is None:
-            ok = self._accept_cache[hdev] = self.vendor in device_name(hdev).upper()
+            ok = self._accept_cache[hdev] = accepts(device_name(hdev), self.vendors)
         return ok
+
+
+def accepts(name: str, vendors: tuple[str, ...]) -> bool:
+    """Cihaz adı (ör. \\\\?\\HID#VID_3554&PID_FA09&MI_00#...) sayılan klavyelerden birinin mi."""
+    name = name.upper()
+    return any(v in name for v in vendors)
 
 
 def device_name(hdev) -> str:

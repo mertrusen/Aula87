@@ -235,6 +235,33 @@ def test_reactive_layers_follow_live_presses():
     assert (rgb[k] > rgb[c.index["KeyQ"]]).any()
 
 
+@pytest.mark.parametrize("kind", ["ripple", "cross"])
+@pytest.mark.parametrize("start", ["Escape", "ArrowRight", "KeyG"])
+def test_runner_reaches_the_far_end_visibly(kind, start):
+    """Koşan ışık (halka, artı) seçili tuşların en uzağına gözle görülür halde varır, sonra tamamen söner.
+    Eskiden ömür sabitti: Esc'ten çıkan halka klavyenin ortasında sönüyordu."""
+    feed = KeyFeed(87)
+    c = ctx(feed)
+    layer = TYPES[kind]()
+    layer.bind(c)
+    i = c.index[start]
+    reach = np.isfinite(layer._d[i])
+    far = int(np.argmax(np.where(reach, layer._d[i], -1.0)))
+    feed.push(i, True, 0.0)
+    feed.push(i, False, 0.08)
+    peak = np.zeros(87)
+    t, fps = 0.0, 11.2                          # klavyeye giden kare hızı: halka kareler arasında tuş atlamamalı
+    while t < 6.0:
+        _, a = layer.draw(t, c)
+        peak = np.maximum(peak, a)
+        t += 1 / fps
+    end = layer.draw(t, c)[1]
+    edge = layer.p["edge"]
+    assert peak[far] > 0.75 * edge              # en uzak tuş da yandı (uçta parlaklık, kare örneklemesi payıyla)
+    assert peak[reach].min() > 0.75 * edge      # yolundaki her tuş yandı
+    assert end.max() == 0.0 and layer._b == []  # bitti, iz kalmadı
+
+
 def test_replace_scene_keeps_existing_layers_running():
     from aula87.events import EventBus
     from aula87.lighting.engine import Engine

@@ -6,7 +6,9 @@ Ayar bloğu (128 byte, 0x44 ile okunur, 0x04 ile yazılır):
   [57 + 2e]     yüksek nibble hız 0-4, düşük nibble renk modu (0 = seçilen renk, 7 = renkli)
   [126..127]    5A A5
 Renk bloğu (512 byte, 0x09 ile yazılır; okuma komutu bilinmiyor):
-  [21..23]      Fixed_on rengi RGB
+  [21e .. 21e+20]  efekt e'nin 7 renklik paleti (RGB x 7). Renk modu 0-6 paletteki renklerden birini seçer.
+  [21..23]         Fixed_on'un (efekt 1) ilk rengi: doğrulanan "sabit renk"
+  [506..507]       5A A5
 """
 from __future__ import annotations
 
@@ -17,6 +19,11 @@ TRAILER = b"\x5a\xa5"
 EFFECT_OFFSET = 10
 PAIR_BASE = 56
 FIXED_RGB_OFFSET = 21
+PALETTE_LEN = 21          # 7 renk x RGB
+SLOTS = 7
+COLORS_END = 506          # renk bloğunun 5A A5'i burada
+
+RGB = tuple[int, int, int]
 
 
 class SettingsBlock:
@@ -89,3 +96,23 @@ class ColorBlock:
     @fixed_rgb.setter
     def fixed_rgb(self, rgb: tuple[int, int, int]) -> None:
         self.data[FIXED_RGB_OFFSET:FIXED_RGB_OFFSET + 3] = bytes(rgb)
+
+    def _slot(self, effect: int, slot: int) -> int:
+        if not 0 <= slot < SLOTS:
+            raise ValueError(f"palet yuvası {slot}, 0-{SLOTS - 1} olmalı")
+        off = PALETTE_LEN * effect
+        if effect < 1 or off + PALETTE_LEN > COLORS_END:
+            raise ValueError(f"efekt {effect} renk bloğunun dışında")
+        return off + 3 * slot
+
+    def color(self, effect: int, slot: int = 0) -> RGB:
+        off = self._slot(effect, slot)
+        r, g, b = self.data[off:off + 3]
+        return r, g, b
+
+    def set_color(self, effect: int, rgb: RGB, slot: int = 0) -> None:
+        off = self._slot(effect, slot)
+        self.data[off:off + 3] = bytes(rgb)
+
+    def palette(self, effect: int) -> list[RGB]:
+        return [self.color(effect, s) for s in range(SLOTS)]

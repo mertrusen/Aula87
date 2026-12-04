@@ -43,8 +43,9 @@ def test_snapshot_lists_presets_with_thumbnails(tmp_path):
     ids = [p["id"] for p in snap["presets"]]
     assert ids[0] == "wave" and len(ids) == len(set(ids))
     assert all(len(p["thumb"]) == 87 * 6 for p in snap["presets"])
-    assert snap["lighting"] == {"enabled": True, "preset": "wave", "brightness": 1.0}
-    assert snap["device"] == {"connected": False, "awake": None, "model": None, "modelId": None}
+    assert snap["lighting"] == {"enabled": True, "preset": "wave", "brightness": 1.0, "profile": None}
+    assert snap["settings"]["language"] == "auto" and snap["settings"]["profiles"] == []
+    assert snap["device"] == {"connected": False, "awake": None, "model": None, "modelId": None, "link": None}
 
 
 def test_scene_switch_and_disable(tmp_path):
@@ -90,16 +91,18 @@ def test_settings_persist(tmp_path):
     app.set_scene("twinkle")
     app.set_brightness(0.5)
     app.save_now()
-    assert make_app(tmp_path).lighting_state() == {"enabled": True, "preset": "twinkle", "brightness": 0.5}
+    assert make_app(tmp_path).lighting_state() == {"enabled": True, "preset": "twinkle", "brightness": 0.5,
+                                                   "profile": None}
 
 
 def test_device_events_are_translated_for_ui(tmp_path):
     app = make_app(tmp_path)
     seen = {}
     app.listen(lambda t, d: seen.__setitem__(t, d))
-    app.worker.connected, app.worker.awake, app.worker.model_id = True, True, 0x0B
-    app.bus.emit("device.connected", {"model": 0x0B, "awake": True})
-    assert seen["device"] == {"connected": True, "awake": True, "model": "AULA F87", "modelId": 11}
+    app.worker.connected, app.worker.awake, app.worker.model_id, app.worker.kind = True, True, 0x0B, "dongle"
+    app.bus.emit("device.connected", {"model": 0x0B, "awake": True, "link": "dongle"})
+    assert seen["device"] == {"connected": True, "awake": True, "model": "AULA F87 Pro", "modelId": 11,
+                              "link": "dongle"}
     app.bus.emit("device.stats", {"pps": 140, "fps": 10.0, "spacing_ms": 7.5, "awake": True, "probes": 30,
                                   "lost": 1, "loss_pct": 2.5})
     assert seen["link"] == {"spacingMs": 7.5, "lossPct": 2.5, "probes": 30, "lost": 1}
@@ -146,9 +149,14 @@ def test_pusher_batches_events_and_skips_repeated_frames(tmp_path):
     assert p.tick() == []                              # sabit sahne: aynı kare tekrar gitmez
     p.force_frame()
     assert [t for t, _ in p.tick()] == ["frame"]
-    p.visible = False                                  # pencere gizli: kare yok, durum olayları var
+    p.visible = False                                  # pencere gizli: hiçbir şey gitmez (askıdaki sayfa uyanmasın)
     app.set_scene("wave")
-    assert [t for t, _ in p.tick()] == ["lighting"]
+    app.set_scene("fire")
+    assert p.tick() == []
+    p.visible = True                                   # görününce bekleyenler son haliyle, tek pakette
+    p.force_frame()
+    batch = p.tick()
+    assert [t for t, _ in batch] == ["lighting", "frame"] and batch[0][1]["preset"] == "fire"
 
 
 def test_pusher_thread_stops(tmp_path):
@@ -259,3 +267,82 @@ def test_effect_posters_cover_every_effect(tmp_path):
     # seyrek efektler de boş görünmesin: en dolu an seçilir, zeminden parlak tuş olur
     assert any(int(posters["ripple"][i:i + 2], 16) > 0x40 for i in range(0, len(posters["ripple"]), 2))
     assert app.effect_posters() is posters          # bir kez hesaplanır
+
+
+def test_settings_validate_and_emit(tmp_path):
+    app = make_app(tmp_path)
+    api = Api(app)
+    seen = []
+    app.listen(lambda t, d: seen.append(t))
+    res = api.call("settings.set", {"changes": {"language": "en", "legends": "tr-q", "closeToTray": False}})
+    assert res["ok"] and res["result"]["language"] == "en" and res["result"]["legends"] == "tr-q"
+    assert app.settings.close_to_tray is False and "settings" in seen
+    for bad in ({"language": "de"}, {"legends": "iso"}, {"nope": 1}):
+        r = api.call("settings.set", {"changes": bad})
+        assert not r["ok"] and r["error"]
+    assert app.settings.language == "en"
+    sysinfo = api.call("settings.get")["result"]["system"]
+    assert sysinfo["language"] in ("tr", "en") and sysinfo["legends"] in ("us", "tr-q", "tr-f")
+    app.save_now()
+    assert SettingsStore(tmp_path / "settings.json").load().legends == "tr-q"
+
+
+def test_profiles_are_cleaned(tmp_path):
+    app = make_app(tmp_path)
+    st = app.set_settings({"profiles": [
+        {"exe": r"C:\Program Files\Adobe\Adobe After Effects 2025\Support Files\AfterFX.exe", "scene": "edit"},
+        {"exe": "Resolve", "name": "DaVinci Resolve", "scene": "ocean"}]})
+    assert [(p["exe"], p["scene"]) for p in st["profiles"]] == [("afterfx.exe", "edit"), ("resolve.exe", "ocean")]
+    with pytest.raises(ValueError):
+        app.set_settings({"profiles": [{"exe": "a.exe", "scene": "edit"}, {"exe": "A.EXE", "scene": "wave"}]})
+    with pytest.raises(ValueError):
+        app.set_settings({"profiles": [{"exe": "", "scene": "edit"}]})
+    with pytest.raises(ValueError):
+        app.set_settings({"profiles": [{"exe": "a.exe", "scene": ""}]})
+    assert len(app.settings.profiles) == 2                # hatalı liste eskisini bozmaz
+
+
+def test_profile_follows_foreground_program(tmp_path):
+    app = make_app(tmp_path)
+    app.start()
+    app.set_settings({"profiles": [{"exe": "afterfx.exe", "name": "After Effects", "scene": "edit"}]})
+    seen = []
+    app.listen(lambda t, d: seen.append((t, d)))
+    app._on_foreground("afterfx.exe")
+    st = app.lighting_state()
+    assert st["preset"] == "edit" and st["profile"] == {"exe": "afterfx.exe", "name": "After Effects"}
+    assert app.settings.scene == "wave"                    # ayardaki sahne değişmez
+    assert ("lighting", st) in seen
+    assert {ls["id"] for ls in app.library.get("edit")["layers"]} == set(app._live)
+    app._on_foreground("notepad.exe")
+    assert app.lighting_state()["preset"] == "wave" and app.lighting_state()["profile"] is None
+    # elle seçim kazanır: program öndeyken kural uygulanmaz, başka program gelip dönünce yeniden uygulanır
+    app._on_foreground("afterfx.exe")
+    app.set_scene("fire")
+    assert app.lighting_state()["preset"] == "fire" and app.lighting_state()["profile"] is None
+    app._on_foreground("afterfx.exe")
+    assert app.lighting_state()["preset"] == "fire"
+    app._on_foreground("explorer.exe")
+    app._on_foreground("afterfx.exe")
+    assert app.lighting_state()["preset"] == "edit"
+    # kapalı profiller ve kapalı yazılım ışığı kuralı devre dışı bırakır
+    app.set_settings({"profilesEnabled": False})
+    assert app.lighting_state()["preset"] == "fire"
+    app.set_settings({"profilesEnabled": True})
+    assert app.lighting_state()["preset"] == "edit"
+    app.set_enabled(False)
+    assert app.lighting_state()["profile"] is None and not app.engine.active
+
+
+def test_profile_scene_edits_go_live_and_deleting_it_falls_back(tmp_path):
+    app = make_app(tmp_path)
+    app.start()
+    sid = app.create_scene("Kurgu kopyası", "edit")["id"]
+    app.set_scene("wave")
+    app.set_settings({"profiles": [{"exe": "resolve.exe", "scene": sid}]})
+    app._on_foreground("resolve.exe")
+    assert app.active_scene == sid
+    app.add_layer(sid, "fire")
+    assert len(app._live) == len(app.library.get(sid)["layers"])
+    app.delete_scene(sid)
+    assert app.active_scene == "wave" and app.lighting_state()["profile"] is None

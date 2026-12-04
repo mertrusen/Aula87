@@ -58,6 +58,7 @@ class Device:
     araçları için).
     dev: testlerde sahte hidapi nesnesi verilebilir.
     """
+    kind = "dongle"
 
     def __init__(self, path: bytes | None = None, min_gap: float = MIN_GAP, dev=None):
         if dev is None:

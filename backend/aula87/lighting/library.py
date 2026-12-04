@@ -14,6 +14,7 @@ import os
 import secrets
 import shutil
 from pathlib import Path
+from typing import Callable
 
 from . import scenes as presets
 from .layers import TYPES
@@ -154,18 +155,20 @@ class SceneLibrary:
         return spec
 
     # ---- sahneler ------------------------------------------------------------------------------
-    def create(self, name: str | None = None, source: str | None = None) -> dict:
+    def create(self, name: str | None = None, source: str | None = None,
+               tr: Callable[[str], str] = lambda s: s) -> dict:
+        """tr: arayüz diline çeviri (ad verilmezse önerilen ad onunla kurulur: "Dalga kopya" / "Wave copy")."""
         if len(self._user) >= MAX_SCENES:
             raise LibraryError(f"en fazla {MAX_SCENES} sahne")
         if source is not None:
             base = copy.deepcopy(self._require(source))
-            default_name = f"{base['name']} kopya"
+            default_name = tr("{name} kopya").replace("{name}", tr(base["name"]))
         else:
             base = {"layers": [
                 {"id": "l1", "type": "solid", "params": {"color": "#0B0F18"}},
                 {"id": "l2", "type": "wave", "params": {}},
             ], "hint": ""}
-            default_name = "Yeni sahne"
+            default_name = tr("Yeni sahne")
         sid = self._new_scene_id()
         spec = clean_scene({"id": sid, "name": (name or "").strip() or self._unique_name(default_name),
                             "hint": base.get("hint", "") if source is None else base.get("hint", ""),

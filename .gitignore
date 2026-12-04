@@ -16,6 +16,10 @@ captures/
 *.pcap
 *.pcapng
 
+# Paket: .\tools\build_exe.ps1 üretir (sürüm GitHub Releases'e yüklenir)
+dist/
+build/
+
 # Yerel
 .claude/settings.local.json
 *.log

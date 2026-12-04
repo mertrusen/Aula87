@@ -2,11 +2,16 @@
  *
  *  Üç katman üst üste: kasa ve plaka (SVG) -> LED ışığı (canvas, bulanık) -> tuş kapakları (SVG).
  *  Işık tuş kapaklarının arasından ve kenarlarından görünür, harfler LED rengini alır.
- *  Kareler React'ten geçmez: köprüden gelen her kare doğrudan DOM'a ve canvas'a yazılır (saniyede 30 kareye kadar). */
+ *  Kareler React'ten geçmez: köprüden gelen her kare doğrudan DOM'a ve canvas'a yazılır.
+ *
+ *  Kareler arası geçiş: alıcıyla akışta klavyeye saniyede ~11 kare gider; önizleme her yeni kareye bir kare aralığı
+ *  boyunca (ölçülen aralığın ortalaması) yumuşakça geçer, ekran tazelemesinde (60 Hz) çizilir. Hareket kesintisiz
+ *  görünür, renkler aynı kalır; gecikme en fazla bir kare. Fare altındaki tuşun rengi her zaman karenin kendisi. */
 import { memo, useEffect, useMemo, useRef } from 'react'
 import { bridge } from '../bridge/api'
 import { css, ledToScreen, mix, parseFrame, type RGB } from '../lib/color'
 import type { Geometry, KeyGeom } from '../lib/geometry'
+import { legendFor, resolveLegends, type LegendSet } from '../lib/legends'
 import { actions, useApp } from '../store/app'
 
 const U = 64 // SVG birimi / klavye birimi
@@ -65,7 +70,7 @@ export const KeyboardView = memo(function KeyboardView({ geom, pick = null }: { 
   const H = geom.height + PAD * 2
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const ambientRef = useRef<HTMLDivElement>(null)
-  const legends = useRef<(SVGTextElement | SVGPathElement | null)[]>([])
+  const legends = useRef<(SVGGElement | null)[]>([])
   const tints = useRef<(SVGRectElement | null)[]>([])
   const skirts = useRef<(SVGRectElement | null)[]>([])
   const hover = useRef(-1)
@@ -73,15 +78,33 @@ export const KeyboardView = memo(function KeyboardView({ geom, pick = null }: { 
   const capsRef = useRef<SVGSVGElement>(null)
   const bandRef = useRef<SVGRectElement>(null)
   const drag = useRef<{ x: number; y: number; cx: number; cy: number; moved: boolean; remove: boolean; key: number } | null>(null)
+  const legendSet = useApp((s) => resolveLegends(s.settings))
+  // baskı takımı değişince tuş kapakları yeniden kurulur: harf renkleri sıradaki çizimde yeniden yazılsın
+  const legendEpoch = useRef(0)
 
   useEffect(() => {
     const cv = canvasRef.current!
     const g = cv.getContext('2d')!
+    const n = geom.keys.length
     let raf = 0
-    let pending: Uint8Array | null | undefined
+    let from = new Float32Array(n * 3) // geçişin başında ekrandaki
+    let to: Uint8Array | null = null // en yeni kare (hedef)
+    const shown = new Float32Array(n * 3) // şu an çizili
+    let start = 0
+    let dur = 0
+    let lastAt = 0
+    let interval = 90 // kare aralığı ortalaması (ms)
+    // DOM'a yalnızca değişen değer yazılır (60 Hz'de 87 tuş)
+    const legendFill: string[] = new Array(n).fill('')
+    const tintFill: string[] = new Array(n).fill('')
+    let epoch = legendEpoch.current
 
-    const paint = (buf: Uint8Array | null) => {
-      frame.current = buf
+    const paint = (vals: Float32Array) => {
+      if (epoch !== legendEpoch.current) {
+        epoch = legendEpoch.current
+        legendFill.fill('')
+        tintFill.fill('')
+      }
       g.clearRect(0, 0, cv.width, cv.height)
       const s = cv.width / (geom.width + PLATE * 2)
       let sr = 0
@@ -90,24 +113,33 @@ export const KeyboardView = memo(function KeyboardView({ geom, pick = null }: { 
       let lit = 0
       for (const k of geom.keys) {
         const i = k.index
-        const r = buf ? buf[i * 3] : 0
-        const gr = buf ? buf[i * 3 + 1] : 0
-        const b = buf ? buf[i * 3 + 2] : 0
+        const r = Math.round(vals[i * 3])
+        const gr = Math.round(vals[i * 3 + 1])
+        const b = Math.round(vals[i * 3 + 2])
         const legend = legends.current[i]
         const tint = tints.current[i]
         if (!(r | gr | b)) {
-          legend?.setAttribute('fill', LEGEND_OFF)
-          tint?.setAttribute('opacity', '0')
+          if (legendFill[i] !== LEGEND_OFF) {
+            legend?.setAttribute('fill', LEGEND_OFF)
+            tint?.setAttribute('opacity', '0')
+            legendFill[i] = LEGEND_OFF
+            tintFill[i] = ''
+          }
           continue
         }
         const sc = ledToScreen(r, gr, b)
         const col = css(sc)
         g.fillStyle = col
         g.fillRect((k.x + PLATE) * s, (k.y + PLATE) * s, k.w * s, k.h * s)
-        legend?.setAttribute('fill', css(mix(sc, WHITE, 0.22)))
-        if (tint) {
+        const lf = css(mix(sc, WHITE, 0.22))
+        if (legendFill[i] !== lf) {
+          legend?.setAttribute('fill', lf)
+          legendFill[i] = lf
+        }
+        if (tint && tintFill[i] !== col) {
           tint.setAttribute('fill', col)
           tint.setAttribute('opacity', '0.055')
+          tintFill[i] = col
         }
         sr += sc[0]
         sg += sc[1]
@@ -118,19 +150,44 @@ export const KeyboardView = memo(function KeyboardView({ geom, pick = null }: { 
       if (amb) {
         if (lit) {
           amb.style.background = css([sr / lit, sg / lit, sb / lit])
-          amb.style.opacity = String(0.08 + (0.16 * lit) / geom.keys.length)
+          amb.style.opacity = String(0.08 + (0.16 * lit) / n)
         } else amb.style.opacity = '0'
-      }
-      const h = hover.current
-      if (h >= 0) {
-        const hex = buf && (buf[h * 3] | buf[h * 3 + 1] | buf[h * 3 + 2]) ? hexAt(buf, h) : null
-        if (useApp.getState().hoverColor !== hex) actions.setHoverColor(hex)
       }
     }
 
-    // ilk çizim (aşağıda, gözlemcinin ilk çağrısı) son kareyle: sabit sahnede yeni kare gelmeyebilir
+    const step = (now: number) => {
+      raf = 0
+      const p = dur > 0 ? Math.min(1, (now - start) / dur) : 1
+      const e = p * p * (3 - 2 * p) // yumuşak başla, yumuşak dur
+      const tgt = to
+      for (let j = 0; j < n * 3; j++) shown[j] = from[j] + ((tgt ? tgt[j] : 0) - from[j]) * e
+      paint(shown)
+      if (p < 1) raf = requestAnimationFrame(step)
+    }
+
+    const push = (next: Uint8Array | null, animate: boolean) => {
+      const now = performance.now()
+      if (lastAt) {
+        const dt = now - lastAt
+        if (dt < 400) interval = interval * 0.8 + dt * 0.2 // duraklamalar ortalamayı bozmasın
+      }
+      lastAt = now
+      frame.current = next
+      from = shown.slice() // geçişin ortasında gelse de ekrandakinden başlar: zıplama yok
+      to = next
+      start = now
+      dur = animate ? Math.min(140, interval) : 0
+      const h = hover.current
+      if (h >= 0) {
+        const hex = next && (next[h * 3] | next[h * 3 + 1] | next[h * 3 + 2]) ? hexAt(next, h) : null
+        if (useApp.getState().hoverColor !== hex) actions.setHoverColor(hex)
+      }
+      if (!raf) raf = requestAnimationFrame(step)
+    }
+
+    // ilk çizim son kareyle (geçişsiz): sabit sahnede yeni kare gelmeyebilir
     const last = bridge.last('frame')
-    frame.current = last?.colors ? parseFrame(last.colors) : null
+    push(last?.colors ? parseFrame(last.colors) : null, false)
 
     const ro = new ResizeObserver(() => {
       const r = cv.getBoundingClientRect()
@@ -139,25 +196,28 @@ export const KeyboardView = memo(function KeyboardView({ geom, pick = null }: { 
       cv.height = Math.max(1, Math.round(r.height * scale))
       const pxPerU = r.width / (geom.width + PLATE * 2)
       cv.style.filter = `blur(${(pxPerU * 0.085).toFixed(1)}px) saturate(1.1)`
-      paint(frame.current)
+      paint(shown)
     })
     ro.observe(cv)
 
-    const off = bridge.on('frame', (f) => {
-      pending = f.colors ? parseFrame(f.colors) : null
-      if (!raf)
-        raf = requestAnimationFrame(() => {
-          raf = 0
-          if (pending !== undefined) paint(pending)
-          pending = undefined
-        })
-    })
+    const off = bridge.on('frame', (f) => push(f.colors ? parseFrame(f.colors) : null, true))
+    const repaint = () => {
+      legendEpoch.current++
+      paint(shown)
+    }
+    window.addEventListener('aula:legends', repaint)
     return () => {
       off()
       ro.disconnect()
       cancelAnimationFrame(raf)
+      window.removeEventListener('aula:legends', repaint)
     }
   }, [geom])
+
+  // baskı takımı değişti: yeni kapaklar çizildikten sonra harf renkleri yeniden yazılsın
+  useEffect(() => {
+    window.dispatchEvent(new Event('aula:legends'))
+  }, [legendSet])
 
   const setHover = (i: number) => {
     const prev = hover.current
@@ -234,12 +294,13 @@ export const KeyboardView = memo(function KeyboardView({ geom, pick = null }: { 
         <Cap
           key={k.id}
           k={k}
+          set={legendSet}
           skirtRef={(el) => (skirts.current[k.index] = el)}
           tintRef={(el) => (tints.current[k.index] = el)}
           legendRef={(el) => (legends.current[k.index] = el)}
         />
       )),
-    [geom],
+    [geom, legendSet],
   )
 
   const plate = { x: PAD - PLATE, y: PAD - PLATE, w: geom.width + PLATE * 2, h: geom.height + PLATE * 2 }
@@ -334,14 +395,16 @@ type Box = { x: number; y: number; w: number; h: number }
 
 function Cap({
   k,
+  set,
   skirtRef,
   tintRef,
   legendRef,
 }: {
   k: KeyGeom
+  set: LegendSet
   skirtRef: (el: SVGRectElement | null) => void
   tintRef: (el: SVGRectElement | null) => void
-  legendRef: (el: SVGTextElement | SVGPathElement | null) => void
+  legendRef: (el: SVGGElement | null) => void
 }) {
   const x = k.x * U
   const y = k.y * U
@@ -363,12 +426,13 @@ function Cap({
       />
       <rect x={top.x} y={top.y} width={top.w} height={top.h} rx={0.075 * U} fill="url(#kb-dish)" stroke="rgba(255,255,255,0.045)" strokeWidth={1} />
       <rect ref={tintRef} x={top.x} y={top.y} width={top.w} height={top.h} rx={0.075 * U} fill="#000" opacity={0} />
-      <Legend k={k} top={top} refCb={legendRef} />
+      <Legend k={k} set={set} top={top} refCb={legendRef} />
     </g>
   )
 }
 
-function Legend({ k, top, refCb }: { k: KeyGeom; top: Box; refCb: (el: SVGTextElement | SVGPathElement | null) => void }) {
+/** Tuş baskısı. Rengi kapsayan grupta (fill): LED rengi tek yerden yazılır, alt öğeler devralır. */
+function Legend({ k, set, top, refCb }: { k: KeyGeom; set: LegendSet; top: Box; refCb: (el: SVGGElement | null) => void }) {
   const cx = top.x + top.w / 2
   const cy = top.y + top.h / 2
   if (k.id in ARROWS) {
@@ -377,37 +441,53 @@ function Legend({ k, top, refCb }: { k: KeyGeom; top: Box; refCb: (el: SVGTextEl
       `M ${cx} ${cy - s} L ${cx + s * 0.85} ${cy + s * 0.05} L ${cx + s * 0.3} ${cy + s * 0.05} ` +
       `L ${cx + s * 0.3} ${cy + s} L ${cx - s * 0.3} ${cy + s} L ${cx - s * 0.3} ${cy + s * 0.05} ` +
       `L ${cx - s * 0.85} ${cy + s * 0.05} Z`
-    return <path ref={refCb} d={d} fill={LEGEND_OFF} transform={`rotate(${ARROWS[k.id]} ${cx} ${cy})`} />
-  }
-  if (!k.label) return null
-  if (k.label.length === 1) {
     return (
-      <text
-        ref={refCb}
-        x={cx}
-        y={cy + 0.01 * U}
-        textAnchor="middle"
-        dominantBaseline="central"
-        fill={LEGEND_OFF}
-        style={{ font: `500 ${0.3 * U}px Barlow` }}
-      >
-        {k.label}
-      </text>
+      <g ref={refCb} fill={LEGEND_OFF}>
+        <path d={d} transform={`rotate(${ARROWS[k.id]} ${cx} ${cy})`} />
+      </g>
+    )
+  }
+  if (!k.label) return <g ref={refCb} fill={LEGEND_OFF} />
+  const l = legendFor(set, k.id, k.label)
+  if (l.main.length === 1) {
+    const small = { font: `500 ${0.15 * U}px Barlow` }
+    return (
+      <g ref={refCb} fill={LEGEND_OFF}>
+        {l.shift && (
+          <text x={cx} y={cy - 0.1 * U} textAnchor="middle" dominantBaseline="central" style={small} opacity={0.75}>
+            {l.shift}
+          </text>
+        )}
+        {l.corner && (
+          <text x={top.x + 0.07 * U} y={top.y + 0.1 * U} dominantBaseline="central" style={small} opacity={0.6}>
+            {l.corner}
+          </text>
+        )}
+        <text
+          x={cx}
+          y={cy + (l.shift ? 0.1 : 0.01) * U}
+          textAnchor="middle"
+          dominantBaseline="central"
+          style={{ font: `500 ${(l.shift ? 0.22 : 0.3) * U}px Barlow` }}
+        >
+          {l.main}
+        </text>
+      </g>
     )
   }
   const wide = k.w > 1.01
   return (
-    <text
-      ref={refCb}
-      x={wide ? top.x + 0.13 * U : cx}
-      y={cy + 0.01 * U}
-      textAnchor={wide ? 'start' : 'middle'}
-      dominantBaseline="central"
-      fill={LEGEND_OFF}
-      style={{ font: `600 ${0.165 * U}px "Barlow Semi Condensed"`, letterSpacing: '0.06em' }}
-    >
-      {k.label.toUpperCase()}
-    </text>
+    <g ref={refCb} fill={LEGEND_OFF}>
+      <text
+        x={wide ? top.x + 0.13 * U : cx}
+        y={cy + 0.01 * U}
+        textAnchor={wide ? 'start' : 'middle'}
+        dominantBaseline="central"
+        style={{ font: `600 ${0.165 * U}px "Barlow Semi Condensed"`, letterSpacing: '0.06em' }}
+      >
+        {l.main.toUpperCase()}
+      </text>
+    </g>
   )
 }
 

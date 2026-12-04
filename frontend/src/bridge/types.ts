@@ -20,12 +20,14 @@ export type RawLayout = {
 }
 
 export type DeviceState = {
-  /** alıcı (dongle) takılı ve açık */
+  /** klavyeyle bağlantı açık (alıcı ya da USB kablosu) */
   connected: boolean
   /** klavye cevap veriyor mu (null: henüz bilinmiyor) */
   awake: boolean | null
   model: string | null
   modelId: number | null
+  /** bağlantı yolu: 2.4 GHz alıcı ya da USB kablosu */
+  link: 'dongle' | 'wired' | null
 }
 
 export type LinkState = { spacingMs: number; lossPct: number; probes: number; lost: number }
@@ -56,7 +58,80 @@ export type Preset = {
   layers: LayerInfo[]
 }
 
-export type LightingState = { enabled: boolean; preset: string; brightness: number }
+/** preset: klavyede oynayan sahne (profil etkinse profilin sahnesi); profile: öndeki programın kuralı */
+export type LightingState = {
+  enabled: boolean
+  preset: string
+  brightness: number
+  profile: { exe: string; name: string } | null
+}
+
+// ---- ayarlar ve profiller (aula87/app.py: settings_state) --------------------------------------------------
+
+export type Language = 'auto' | 'tr' | 'en'
+/** klavyedeki harf baskısı: ABD, ABD dizilimi + Türkçe Q harfleri, Türkçe F */
+export type Legends = 'auto' | 'us' | 'tr-q' | 'tr-f'
+
+export type Profile = { exe: string; name: string; scene: string }
+
+export type SettingsState = {
+  language: Language
+  legends: Legends
+  closeToTray: boolean
+  startWithWindows: boolean
+  /** Windows ile başlatma yalnızca paketlenmiş sürümde */
+  autostartAvailable: boolean
+  profilesEnabled: boolean
+  profiles: Profile[]
+  /** "Otomatik" seçeneğinin karşılığı: Windows'un dili ve klavye düzeni */
+  system: { language: 'tr' | 'en'; legends: 'us' | 'tr-q' | 'tr-f' }
+}
+
+export type SettingsChanges = Partial<
+  Pick<SettingsState, 'language' | 'legends' | 'closeToTray' | 'startWithWindows' | 'profilesEnabled' | 'profiles'>
+>
+
+// ---- klavyenin kendi efekti (aula87/device/hardware.py) ------------------------------------------------
+
+/** parlaklık ve hız 0-4 (5 kademe); renk: paletin ilk rengi (renkli modda da saklı kalır) */
+export type HwEffectSettings = { brightness: number; speed: number; colorful: boolean; color: string }
+
+export type HwEffect = {
+  /** klavyedeki numara (resmi uygulamanın LedOpt sırası, gizliler dahil) */
+  id: number
+  name: string
+  /** resmi uygulamadaki adı */
+  official: string
+  speed: boolean
+  brightness: boolean
+  /** tek renk seçilebilir */
+  color: boolean
+  /** renkli (gökkuşağı) modu var */
+  colorful: boolean
+  /** resmi uygulamada gizli */
+  hidden: boolean
+  /** null: klavyeden henüz okunmadı */
+  settings: HwEffectSettings | null
+}
+
+export type HardwareState = {
+  /** ayar bloğu klavyeden okundu */
+  known: boolean
+  /** klavyede seçili efekt */
+  effect: number | null
+  effects: HwEffect[]
+  /** klavyeye yazılmayı bekleyen değişiklik var */
+  pending: boolean
+  error: string | null
+  /** klavyesiz önizleme: yazma yok */
+  offline: boolean
+  /** bu bağlantıda ayarlanabilir mi (USB kablosunda hayır: komutu bilinmiyor) */
+  supported: boolean
+  /** ayarlanamıyorsa nedeni */
+  note: string | null
+}
+
+export type HardwareChanges = { effect?: number; brightness?: number; speed?: number; colorful?: boolean; color?: string }
 
 // ---- efekt kataloğu (aula87/lighting/params.py, layers/__init__.py: catalog) ------------------------------
 
@@ -142,6 +217,8 @@ export type Snapshot = {
   lighting: LightingState
   presets: Preset[]
   catalog: Catalog
+  hardware: HardwareState
+  settings: SettingsState
 }
 
 /** colors: tuş sırasıyla (layout.keys) RRGGBB'ler art arda; null = yazılım ışığı yok (donanım efekti).
@@ -156,6 +233,8 @@ export type Events = {
   frame: FrameEvent
   /** sahne listesi değişti ya da küçük resimler yenilendi */
   scenes: Preset[]
+  hardware: HardwareState
+  settings: SettingsState
 }
 
 export type Methods = {
@@ -164,6 +243,9 @@ export type Methods = {
   'lighting.setPreset': [{ id: string }, LightingState]
   'lighting.setEnabled': [{ enabled: boolean }, LightingState]
   'lighting.setBrightness': [{ value: number }, LightingState]
+  'hardware.get': [void, HardwareState]
+  'hardware.set': [{ changes: HardwareChanges }, HardwareState]
+  'hardware.refresh': [void, null]
   'effects.catalog': [void, Catalog]
   'effects.preview': [{ type: string; params?: Record<string, ParamValue>; seconds?: number; fps?: number; base?: string }, Preview]
   'effects.posters': [void, Record<string, string>]
@@ -177,5 +259,8 @@ export type Methods = {
   'layer.remove': [{ scene: string; layer: string }, SceneSpec]
   'layer.move': [{ scene: string; layer: string; index: number }, SceneSpec]
   'layer.duplicate': [{ scene: string; layer: string }, SceneSpec]
+  'settings.get': [void, SettingsState]
+  'settings.set': [{ changes: SettingsChanges }, SettingsState]
+  'system.programs': [void, string[]]
   'ui.ready': [void, null]
 }

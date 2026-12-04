@@ -1,7 +1,13 @@
 """Renk sınırlama: bir karedeki farklı renk sayısını paket bütçesine sığdırır.
 
-Sıra: birebir aynılar birleşir -> sığmazsa 4 bit/kanal -> hâlâ sığmazsa OKLab'de ağırlıklı k-means
-(önceki karenin paletinden başlar, kareler arası titreme olmasın diye). Siyah tuşlar renk sayılmaz.
+Sıra: birebir aynılar birleşir -> sığmazsa OKLab'de ağırlıklı k-means (önceki karenin paletinden başlar, kareler
+arası titreme olmasın diye). Siyah tuşlar renk sayılmaz.
+
+Kareye hâkim renk (yanan tuşların en az DOMINANT kadarı, çoğunlukla zemin) paletin sabit üyesidir, birebir korunur;
+ona yakın sönük renkler (halkanın, kıvılcımın kuyruğu) tam zemine düşer. Eskiden k-means'ten önce her kanal 4 bite
+aşağı yuvarlanıyordu: koyu zemin #0B0F18 -> #000011 (neredeyse siyah), zemine yakın mavi kuyruk -> #001111 (camgöbeği).
+Halka dalgasında halka yayılırken bütün zemin kararıyor, arkasında yeşilimsi tuşlar kalıyor, halka bitince zemin
+birden geri sıçrıyordu (2026-12-04).
 """
 from __future__ import annotations
 
@@ -102,6 +108,10 @@ class StableQuantizer:
         return out, np.unique(out[lit], axis=0)
 
 
+DOMINANT = 0.25       # yanan tuşların bu kadarını kaplayan renk paletin sabit üyesi (birebir korunur)
+SAME = 0.02           # OKLab: bu kadar yakın iki palet rengi aynı sayılır
+
+
 def quantize(rgb: np.ndarray, max_colors: int, prev_palette: np.ndarray | None = None,
              iterations: int = 6) -> tuple[np.ndarray, np.ndarray]:
     """rgb: uint8 [N,3]. Döner: (yeni rgb uint8 [N,3], kullanılan palet uint8 [K,3])."""
@@ -109,34 +119,38 @@ def quantize(rgb: np.ndarray, max_colors: int, prev_palette: np.ndarray | None =
     if _unique(rgb, lit) <= max_colors:
         return rgb, np.unique(rgb[lit], axis=0) if lit.any() else np.zeros((0, 3), np.uint8)
 
-    snapped = (rgb & 0xF0) | (rgb >> 4)
-    snapped[~lit] = 0
-    if _unique(snapped, lit) <= max_colors:
-        return snapped, np.unique(snapped[lit], axis=0)
-
-    colors, inverse, counts = np.unique(snapped[lit], axis=0, return_inverse=True, return_counts=True)
+    colors, inverse, counts = np.unique(rgb[lit], axis=0, return_inverse=True, return_counts=True)
     inverse = inverse.reshape(-1)
     lab = srgb_to_oklab(colors / 255.0)
     w = counts.astype(np.float64)
     k = max_colors
+    top = int(np.argmax(w))
+    pin = k >= 2 and w[top] >= DOMINANT * w.sum()
 
-    # başlangıç: önceki paletin bu kareye en yakın renkleri + en uzak nokta seçimi
-    centers: list[np.ndarray] = []
+    # başlangıç: hâkim renk (sabit) + önceki paletin renkleri + en uzak nokta seçimi
+    centers: list[np.ndarray] = [lab[top]] if pin else []
     if prev_palette is not None and len(prev_palette):
-        prev_lab = srgb_to_oklab(prev_palette[:k] / 255.0)
-        centers = list(prev_lab)
+        for c in srgb_to_oklab(prev_palette / 255.0):
+            if len(centers) >= k:
+                break
+            if pin and np.linalg.norm(c - lab[top]) < SAME:
+                continue
+            centers.append(c)
     if not centers:
-        centers = [lab[np.argmax(w)]]
+        centers = [lab[top]]
     while len(centers) < k:
-        d = np.min(np.linalg.norm(lab[:, None, :] - np.array(centers)[None, :, :], axis=2), axis=1)
+        d = np.min(_dist(lab, np.array(centers)), axis=1)
+        if d.max() <= 0.0:
+            break
         centers.append(lab[np.argmax(d * w)])
     C = np.array(centers[:k])
 
     for _ in range(iterations):
-        d = np.linalg.norm(lab[:, None, :] - C[None, :, :], axis=2)
-        assign = np.argmin(d, axis=1)
+        assign = np.argmin(_dist(lab, C), axis=1)
         moved = False
-        for j in range(k):
+        for j in range(len(C)):
+            if pin and j == 0:
+                continue
             m = assign == j
             if m.any():
                 c = np.average(lab[m], axis=0, weights=w[m])
@@ -144,9 +158,10 @@ def quantize(rgb: np.ndarray, max_colors: int, prev_palette: np.ndarray | None =
                     C[j], moved = c, True
         if not moved:
             break
-    d = np.linalg.norm(lab[:, None, :] - C[None, :, :], axis=2)
-    assign = np.argmin(d, axis=1)
+    assign = np.argmin(_dist(lab, C), axis=1)
     palette = np.clip(np.round(oklab_to_srgb(C) * 255), 0, 255).astype(np.uint8)
+    if pin:
+        palette[0] = colors[top]
 
     out = np.zeros_like(rgb)
     out[lit] = palette[assign[inverse]]

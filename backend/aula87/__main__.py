@@ -136,7 +136,7 @@ def run_gui(dev: bool, hidden: bool) -> int:
     app = App()
     win = MainWindow(app, dev=dev, hidden=hidden)
     tray = Tray(app, on_show=win.show, on_quit=win.quit)
-    instance.listen({"show": win.show, "quit": win.quit})
+    instance.listen({"show": win.show, "hide": win.hide, "quit": win.quit})
     app.start()
     tray.start()
     win.pusher.start()

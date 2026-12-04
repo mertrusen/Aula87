@@ -2,6 +2,7 @@
 
 İkinci açılış, çalışan örneğe komut verip kapanır (adlı mutex + komut başına adlı olay, oturuma özel):
 - "show": pencereni göster (normal ikinci açılış)
+- "hide": pencereyi tepsiye gizle (bellek ölçümü gibi araçlar için)
 - "quit": kapan (`python -m aula87 --quit`; paketleme ve güncelleme betikleri dosyaları değiştirmeden önce)
 """
 from __future__ import annotations
@@ -39,7 +40,7 @@ SYNCHRONIZE = 0x00100000
 INFINITE = 0xFFFFFFFF
 WAIT_OBJECT_0 = 0
 ASFW_ANY = 0xFFFFFFFF
-COMMANDS = ("show", "quit")
+COMMANDS = ("show", "hide", "quit")
 
 
 class SingleInstance:

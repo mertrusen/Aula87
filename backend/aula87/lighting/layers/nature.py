@@ -144,7 +144,9 @@ class Lava(Layer):
         d2 = (ctx.x[:, None] - bx[None, :]) ** 2 + (ctx.y[:, None] - by[None, :]) ** 2
         field = self.p["size"] ** 2 / (d2 + 1e-4)                         # [N, damla]
         total = field.sum(axis=1)
-        inside = smooth((total - 0.7) / 0.6)
+        # kenar yaklaşık iki tuş genişliğinde yumuşak: dar kenarda damla bir tuşu tek karede açıp kapatıyordu
+        # (klavyenin ~11 kare/sn'sinde tuş tuş atlama gibi görünür)
+        inside = smooth((total - 0.45) / 1.1)
         cols = self._blob[np.arange(n) % len(self._blob)]                 # [damla, 3]
         blob = (field @ cols) / np.maximum(total, 1e-6)[:, None]
         rgb = self._bg[None, :] * (1.0 - inside)[:, None] + blob * inside[:, None]

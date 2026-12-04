@@ -1,5 +1,5 @@
 /** Aydınlatma: solda sahneler ve efektler, ortada canlı klavye, altta katmanlar, sağda seçili katmanın ayarları. */
-import { CaretDownIcon, CheckIcon, InfoIcon, LightbulbIcon, SelectionIcon, WarningIcon } from '@phosphor-icons/react'
+import { CaretDownIcon, CheckIcon, InfoIcon, LightbulbIcon, SelectionIcon } from '@phosphor-icons/react'
 import { DropdownMenu } from 'radix-ui'
 import { useCallback, useEffect, useMemo } from 'react'
 import type { KeyGroup, LayerSpec } from '../bridge/types'
@@ -7,9 +7,11 @@ import { layerTitle, useEffects } from '../components/lighting/effects'
 import { Inspector } from '../components/lighting/Inspector'
 import { LayerPanel } from '../components/lighting/LayerPanel'
 import { LeftPanel } from '../components/lighting/LeftPanel'
+import { Toast } from '../components/Toast'
 import { TopBar } from '../components/TopBar'
 import { Button, menuContent, MenuItem } from '../components/ui'
 import { Viewer } from '../components/Viewer'
+import { t, tx } from '../i18n'
 import { expandKeys } from '../lib/keys'
 import { editor } from '../store/editor'
 import { actions, useApp } from '../store/app'
@@ -23,21 +25,21 @@ function PickBar({ layer, count, group }: { layer: LayerSpec; count: number; gro
   const effects = useEffects()
   const geom = useApp((s) => s.geom)
   const groups = useApp((s) => s.catalog.groups)
-  const title = layerTitle(layer, effects.get(layer.type)) + (group !== null ? ` · ${group + 1}. grup` : '')
+  const title = layerTitle(layer, effects.get(layer.type)) + (group !== null ? ` · ${t('{n}. grup', { n: group + 1 })}` : '')
   return (
     <div className="absolute left-1/2 top-4 z-10 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-lg border border-line-strong bg-panel/95 py-1 pl-3 pr-1 shadow-pop">
       <SelectionIcon size={15} weight="light" className="text-tally" />
-      <span className="text-sm text-text">Tuş seçimi</span>
+      <span className="text-sm text-text">{t('Tuş seçimi')}</span>
       <span className="max-w-[150px] truncate text-sm text-muted @max-[720px]:hidden">· {title}</span>
-      <span className="num text-xs text-dim">{count} tuş</span>
+      <span className="num text-xs text-dim">{t('{n} tuş', { n: count })}</span>
       <span className="mx-1 h-4 w-px bg-line" />
-      <Button onClick={() => editor.setPicked(geom.keys.map((k) => k.id))}>Tümü</Button>
-      <Button onClick={() => editor.setPicked([])}>Hiçbiri</Button>
-      <Button onClick={invert}>Ters çevir</Button>
+      <Button onClick={() => editor.setPicked(geom.keys.map((k) => k.id))}>{t('Tümü')}</Button>
+      <Button onClick={() => editor.setPicked([])}>{t('Hiçbiri')}</Button>
+      <Button onClick={invert}>{t('Ters çevir')}</Button>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <Button>
-            Grup ekle
+            {t('Grup ekle')}
             <CaretDownIcon size={10} />
           </Button>
         </DropdownMenu.Trigger>
@@ -47,14 +49,14 @@ function PickBar({ layer, count, group }: { layer: LayerSpec; count: number; gro
               .filter((g) => g.id !== 'all')
               .map((g) => (
                 <MenuItem key={g.id} onSelect={() => editor.setPicked([...editor.pickedKeys(), ...(geom.groups[g.id] ?? [])])}>
-                  {g.name}
+                  {tx(g.name)}
                 </MenuItem>
               ))}
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
       <Button primary icon={CheckIcon} onClick={() => editor.stopPicking()}>
-        Bitti
+        {t('Bitti')}
       </Button>
     </div>
   )
@@ -66,25 +68,10 @@ function DisabledBanner() {
   return (
     <div className="absolute left-1/2 top-14 z-10 flex -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-lg border border-line-strong bg-panel/95 py-1 pl-3 pr-1 shadow-pop">
       <InfoIcon size={15} weight="light" className="text-info" />
-      <span className="text-sm text-dim">Yazılım ışığı kapalı: klavyede donanım efekti çalışıyor.</span>
+      <span className="text-sm text-dim">{t('Yazılım ışığı kapalı: klavyede donanım efekti çalışıyor.')}</span>
       <Button primary onClick={() => void actions.setEnabled(true)}>
-        Aç
+        {t('Aç')}
       </Button>
-    </div>
-  )
-}
-
-function Toast() {
-  const toast = useApp((s) => s.toast)
-  if (!toast) return null
-  return (
-    <div
-      key={toast.id}
-      role="status"
-      className="absolute bottom-14 left-1/2 z-20 flex max-w-[80%] -translate-x-1/2 items-center gap-2 rounded-lg border border-line-strong bg-raised px-3 py-2 shadow-pop"
-    >
-      <WarningIcon size={15} weight="light" className="shrink-0 text-tally" />
-      <span className="text-sm text-text">{toast.text}</span>
     </div>
   )
 }
@@ -106,11 +93,11 @@ function LightingViewer() {
       {pick && layer && picking && <PickBar layer={layer} count={pick.keys.size} group={picking.group} />}
       {pick && (
         <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 whitespace-nowrap text-xs text-muted">
-          Tıkla: ekle / çıkar · Sürükle: kutuyla ekle · Alt + sürükle: çıkar · Enter: bitti
+          {t('Tıkla: ekle / çıkar · Sürükle: kutuyla ekle · Alt + sürükle: çıkar · Enter: bitti')}
         </div>
       )}
       {!pick && <DisabledBanner />}
-      <Toast />
+      <Toast className="absolute bottom-14" />
     </Viewer>
   )
 }
@@ -120,12 +107,12 @@ function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.metaKey) return
-      const t = e.target as HTMLElement | null
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
       const st = useApp.getState()
       const k = e.key.toLowerCase()
       if (st.picking) {
-        if (e.key === 'Escape' || (e.key === 'Enter' && t?.tagName !== 'BUTTON')) editor.stopPicking()
+        if (e.key === 'Escape' || (e.key === 'Enter' && el?.tagName !== 'BUTTON')) editor.stopPicking()
         else if (e.ctrlKey && k === 'a') editor.setPicked(st.geom.keys.map((x) => x.id))
         else if (e.ctrlKey && k === 'i') invert()
         else return
@@ -149,11 +136,11 @@ function MockNotice() {
     <div className="grid min-h-0 flex-1 place-items-center bg-stage">
       <div className="w-[440px]">
         <LightbulbIcon size={34} weight="light" className="text-faint" />
-        <h2 className="mt-4 text-xl font-medium text-text">Aydınlatma</h2>
+        <h2 className="mt-4 text-xl font-medium text-text">{t('Aydınlatma')}</h2>
         <p className="mt-1.5 text-base text-muted">
-          Bu sayfa gerçek ışık motoruyla çalışır; tarayıcıdaki sahte arka uçta efekt kataloğu yok.
+          {t('Bu sayfa gerçek ışık motoruyla çalışır; tarayıcıdaki sahte arka uçta efekt kataloğu yok.')}
         </p>
-        <p className="mt-4 text-sm text-dim">Geliştirirken motoru başlat (backend klasöründe):</p>
+        <p className="mt-4 text-sm text-dim">{t('Geliştirirken motoru başlat (backend klasöründe):')}</p>
         <code className="num mt-1.5 block rounded-md border border-line bg-base px-3 py-2 text-sm text-text">
           ..\.venv\Scripts\python.exe -m aula87 --serve
         </code>

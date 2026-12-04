@@ -1,4 +1,5 @@
-"""Bildirim alanı simgesi: pencere kapalıyken de ışık çalışır; buradan açılır, sahne değişir, çıkılır."""
+"""Bildirim alanı simgesi: pencere kapalıyken de ışık çalışır; buradan açılır, sahne değişir, çıkılır.
+Menü uygulamanın diline uyar (Ayarlar > Dil)."""
 from __future__ import annotations
 
 import threading
@@ -7,6 +8,7 @@ from typing import Callable
 import pystray
 from PIL import Image
 
+from ..i18n import resolve, tr
 from ..paths import resource
 
 
@@ -15,30 +17,44 @@ class Tray:
         self._app = app
         self._on_show = on_show
         self._on_quit = on_quit
+        self._lang = resolve(app.settings.language)
         menu = pystray.Menu(
-            pystray.MenuItem("Aula87'yi aç", self._show, default=True),
+            pystray.MenuItem(lambda item: self._t("Aula87'yi aç"), self._show, default=True),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Yazılım ışığı", self._toggle, checked=lambda item: app.settings.lighting_enabled),
-            pystray.MenuItem("Sahne", pystray.Menu(self._scene_items)),
+            pystray.MenuItem(lambda item: self._t("Yazılım ışığı"), self._toggle,
+                             checked=lambda item: app.settings.lighting_enabled),
+            pystray.MenuItem(lambda item: self._t("Sahne"), pystray.Menu(self._scene_items)),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Çıkış", self._quit),
+            pystray.MenuItem(lambda item: self._t("Çıkış"), self._quit),
         )
         self.icon = pystray.Icon("Aula87", Image.open(resource("icons", "tray.png")), self._title(), menu)
         app.listen(self._on_event)
 
+    def _t(self, text: str) -> str:
+        return tr(text, self._lang)
+
+    def _scene_name(self, spec: dict) -> str:
+        # hazır sahnelerin adı çevrilir; kullanıcının verdiği ad olduğu gibi kalır
+        builtin = self._app.library.is_builtin(spec["id"])
+        return self._t(spec["name"]) if builtin else spec["name"]
+
     def _title(self) -> str:
-        s = self._app.settings
-        if not s.lighting_enabled:
-            return "Aula87 · donanım efekti"
-        spec = next((x for x in self._app.scenes if x["id"] == s.scene), None)
-        return f"Aula87 · {spec['name']}" if spec else "Aula87"
+        app = self._app
+        if not app.settings.lighting_enabled:
+            return "Aula87 · " + self._t("donanım efekti")
+        spec = next((x for x in app.scenes if x["id"] == app.active_scene), None)
+        if spec is None:
+            return "Aula87"
+        title = f"Aula87 · {self._scene_name(spec)}"
+        profile = app.lighting_state().get("profile")
+        return f"{title} ({profile['name']})" if profile else title
 
     def _scene_items(self):
         for spec in self._app.scenes:
             yield pystray.MenuItem(
-                spec["name"],
+                self._scene_name(spec),
                 self._scene_action(spec["id"]),
-                checked=lambda item, sid=spec["id"]: self._app.settings.lighting_enabled and self._app.settings.scene == sid,
+                checked=lambda item, sid=spec["id"]: self._app.settings.lighting_enabled and self._app.active_scene == sid,
                 radio=True,
             )
 
@@ -55,7 +71,9 @@ class Tray:
         self._on_quit()
 
     def _on_event(self, topic: str, data: dict) -> None:
-        if topic in ("lighting", "scenes"):
+        if topic == "settings":
+            self._lang = resolve(self._app.settings.language)
+        if topic in ("lighting", "scenes", "settings"):
             self.icon.title = self._title()
             self.icon.update_menu()
 

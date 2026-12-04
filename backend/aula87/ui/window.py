@@ -33,6 +33,24 @@ def _colorref(hex_color: str) -> int:
     return r | (g << 8) | (b << 16)
 
 
+def trim_memory() -> None:
+    """Pencere tepsiye inince: Python ve .NET çöpü toplanır, kullanılmayan sayfalar Windows'a geri verilir
+    (ışık motorunun sıcak sayfaları hemen geri gelir; kalan bellek görev yöneticisinde de düşer)."""
+    import gc
+    gc.collect()
+    try:
+        from System import GC
+        GC.Collect()
+    except Exception:
+        pass
+    try:
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        ctypes.windll.psapi.EmptyWorkingSet(ctypes.c_void_p(k32.GetCurrentProcess()))
+    except (AttributeError, OSError):
+        pass
+
+
 def set_app_id() -> None:
     """Görev çubuğunda kendi grubumuz ve simgemiz. Yoksa pencere python.exe'nin grubuna (sabitlenmişse onun
     düğmesine, Python simgesiyle) düşüyor. Paketlenmiş sürümün kısayolu da aynı kimliği taşımalı (M6)."""
@@ -106,8 +124,36 @@ class MainWindow:
         if visible:
             self.pusher.force_frame()
 
+    def _webview_memory(self, low: bool) -> None:
+        """Tepsideyken WebView2 belleğini bırakır: önbellekler atılır, sayfa askıya alınır (iş parçacıkları durur).
+        Pencere görününce kaldığı yerden sürer. Eski WebView2 sürümünde sessizce geçer."""
+        form = getattr(self.window, "native", None)
+        if form is None or getattr(form, "webview", None) is None:
+            return
+
+        def apply():
+            try:
+                core = form.webview.CoreWebView2
+                if core is None:
+                    return
+                from Microsoft.Web.WebView2.Core import CoreWebView2MemoryUsageTargetLevel as Level
+                core.MemoryUsageTargetLevel = Level.Low if low else Level.Normal
+                if low:
+                    core.TrySuspendAsync()
+                elif core.IsSuspended:
+                    core.Resume()
+            except Exception:
+                log.debug("WebView2 bellek ayarı yapılamadı", exc_info=True)
+
+        try:
+            from System import Func, Type
+            form.Invoke(Func[Type](apply))
+        except Exception:
+            log.debug("WebView2 bellek ayarı çağrılamadı", exc_info=True)
+
     # ---- komutlar (tepsi ve ikinci örnek de çağırır, herhangi bir thread'den) -----------------------
     def show(self) -> None:
+        self._webview_memory(False)
         self.window.show()
         self.window.restore()
         self._set_visible(True)
@@ -115,6 +161,8 @@ class MainWindow:
     def hide(self) -> None:
         self._set_visible(False)
         self.window.hide()
+        self._webview_memory(True)
+        trim_memory()
 
     def quit(self) -> None:
         self.quitting = True

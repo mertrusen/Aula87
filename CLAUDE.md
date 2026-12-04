@@ -8,7 +8,7 @@ AULA F87 klavye (resmi F87 Pro uygulamasıyla çalışıyor), 2.4 GHz dongle ile
   - Testler: `cd backend; ..\.venv\Scripts\python.exe -m pytest -q`
   - Uygulama: `cd backend; ..\.venv\Scripts\python.exe -m aula87 [--hidden]` (pencere + tepsi, tek örnek). `--quit` çalışanı kapatır, kapanana kadar bekler. Arayüz değişince: `npm --prefix frontend run build` (tip kontrolü + çıktı `backend/aula87/resources/ui_dist`), sonra `--quit` ve yeniden başlat.
   - Arayüz geliştirme: `cd backend; ..\.venv\Scripts\python.exe -m aula87 --serve [--device]` (geliştirme köprüsü 127.0.0.1:8765, gerçek motor) + `npm --prefix frontend run dev` (Vite 5173, `/api`'yi köprüye yönlendirir). `--device` olmadan klavyesiz önizleme. Köprünün ayarları ve sahneleri ayrı (`%APPDATA%\Aula87\dev`), gerçek sahnelere dokunmaz. Köprü yeniden başlayınca sayfa kendini yeniler. Uygulama penceresi açıkken `--device` kullanma (ikisi birden klavyeye yazar).
-  - Arayüz ekran görüntüsü: `node tools\ui_shot.mjs <çıktı.png> [sayfa] [sahne adı] [genişlik] [yükseklik]` (başsız Edge + CDP, 2x; köprü ve Vite açık olmalı). Kullanıcıya göstermek için bunu kullan, en küçük pencere boyutunu da (1100×700) dene.
+  - Arayüz ekran görüntüsü: `node tools\ui_shot.mjs <çıktı.png> [sayfa] [sahne adı | -] [genişlik] [yükseklik] [tıklanacak yazı ...]` (başsız Edge + CDP, 2x; köprü ve Vite açık olmalı). Sayfa adı arayüz dilinde (Aydınlatma / Lighting). Tıklamalar gerçek fare olayıyla (Radix sekmeleri `el.click()` ile değişmez). Kullanıcıya göstermek için bunu kullan, en küçük pencere boyutunu da (1100×700) dene.
   - Demolar: `cd backend; ..\.venv\Scripts\python.exe -m aula87 --headless --demo sweep|showcase|hwtest|<hazır sahne id> [--stats] [--seconds N]` (sahne id'leri `resources/scenes.json`: wave, fire, ocean, edit…; showcase: dört sahne tek akışta art arda, `--seconds` sahne başına)
   - Efekt özeti: `.\.venv\Scripts\python.exe tools\effect_sheet.py [çıktı.png] [tür ...]` (her efekt bir satır, renk sınırı uygulanmış: klavyede görünecek hal)
   - Akış doğrulama (gerçek klavye): `tools\loss_split.py <n> <ms...>` (aşağı/yukarı yönde kayıp, en güvenilir ölçü), `tools\loss_matrix.py` (konum × biçim × aralık), `tools\pacing_probe.py <sahne> <sn>` (worker'ın gerçek zamanlaması ve hat bekçisi, saniye saniye kare/sn), `tools\gui_pacing.py` (pencereli uygulamanın kendisi, etkin sahneyle: kare aralığı, takılma, paket aralığı, aralık değişimleri; `--quit` ile kapatınca rapor yazar). Klavye uyuyorsa uyanmasını beklerler.
@@ -17,16 +17,21 @@ AULA F87 klavye (resmi F87 Pro uygulamasıyla çalışıyor), 2.4 GHz dongle ile
   - Motor hızı (donanımsız): `.\.venv\Scripts\python.exe tools\engine_bench.py`
   - Klavye haritası: `backend/aula87/resources/layouts/f87.json`, `tools/gen_layout.py` ile KB.ini'den üretildi (87 tuş).
   - hidapi tuzağı: `read(n, 0)` sonsuza kadar bekler; `Device` nonblocking modda açılıyor.
+  - Kablolu bağlantı: `device/wired.py` (258A:010C, yalnız tuş tuş ışık, önce rapor biçimi ve model okunur), modeller `device/models.py`. Bilgi: `tools\wired_info.py` (salt okuma). F87'de henüz denenmedi.
+  - Yan bar LED'leri: `tools\side_led_probe.py` (Aula87 kapalıyken; kullanılmayan LED indekslerini tek tek yakar, kullanıcı klavyeye bakar).
+  - Paketleme: `.\tools\build_exe.ps1` (arayüzü derler, PyInstaller onedir → `dist\Aula87\Aula87.exe` + zip). Spec: `tools\aula87.spec`.
+- Dil (`resources/i18n/en.json`, kaynak metin = anahtar): arayüzde Türkçe yazılır, `t('…')` çevirir; sabit tablolardaki metinler `tk('…')` ile işaretlenir, arka uçtan gelenler `tx()` ile (f-string hataları `{yer}` kalıplarıyla eşleşir). Yeni metin ekleyince en.json'a İngilizcesini ekle: `.\.venv\Scripts\python.exe tools\i18n_check.py` eksikleri listeler, `test_i18n.py` eksik varsa düşer. Tepsi ve yeni sahne adları `i18n.tr()` ile.
+- Ses (`backend/aula87/audio`): WASAPI loopback (hoparlöre giden ses, mikrofon değil), ctypes ile COM. Tembel: sese tepki veren katman yoksa yakalama kapalı. Önizlemeler gerçek sesi değil `SyntheticMeter`'ı kullanır.
 - Işık sistemi (`backend/aula87/lighting`):
-  - Efekt = `layers/*.py` içinde bir `Layer` sınıfı, parametreleri `params.py` yardımcılarıyla (arayüzdeki alanlar bu şemadan otomatik çıkar). Yeni efekt: sınıfı yaz, `layers/__init__.py` içindeki `ALL`'a ekle. Şu an 33 efekt, 6 kategori.
-  - Sahne = alttan üste katmanlar (karışım, opaklık, tuş seçimi). Hazır sahneler `resources/scenes.json` (20, salt okunur); kullanıcının sahneleri ve hazırlarda yaptığı değişiklikler `%APPDATA%\Aula87\scenes.json` (`library.py`).
+  - Efekt = `layers/*.py` içinde bir `Layer` sınıfı, parametreleri `params.py` yardımcılarıyla (arayüzdeki alanlar bu şemadan otomatik çıkar). Yeni efekt: sınıfı yaz, `layers/__init__.py` içindeki `ALL`'a ekle. Şu an 35 efekt, 7 kategori (sese tepki dahil).
+  - Sahne = alttan üste katmanlar (karışım, opaklık, tuş seçimi). Hazır sahneler `resources/scenes.json` (22, salt okunur); kullanıcının sahneleri ve hazırlarda yaptığı değişiklikler `%APPDATA%\Aula87\scenes.json` (`library.py`).
   - Canlı düzenleme sahneyi baştan kurmaz: parametre değişimi katman nesnesini yerinde günceller, ekle/çıkar/sırala `engine.replace_scene` ile saati sürdürür. Hareket `advance()` ile birikir, hız değişince animasyon zıplamaz.
   - Tuşa tepki efektleri Raw Input'tan beslenir (`input/rawinput.py`): kanca değil, yazmaya gecikme eklemez; yalnızca AULA alıcısından (VID_3554) gelen tuşlar, tarama koduyla (klavye düzeninden bağımsız).
   - Arayüz tuzağı: arka uç aynı kareyi tekrar göndermez (`UiPusher`). Sonradan açılan bileşen son kareyi `bridge.last('frame')` ile almalı, yoksa sabit sahnede karanlık kalır.
 - Test aracı: `python f87.py list | model | settings | effect N [parlaklık] [hız] | fixed RRGGBB [parlaklık] | color RRGGBB | hold RRGGBB [sn] [hz]`
 - USB kaydı: `tools/capture.ps1` (yönetici ister, bütün USBPcap hub'larını kaydeder, `<OutDir>\STOP` ile durur). Dongle hub3'te, cihaz adresi 2. Analiz: tshark → `tools/decode.py` (zaman çizelgesi), `tools/blocks.py` (blok farkları).
   - Kayıtlar kayıt sırasında yazılan bütün tuşları da içerir. `captures/` ve `*.pcap` depoya girmez (.gitignore). Analiz bitince kaydı ve ondan çıkan zaman çizelgelerini sil, bulguyu PROTOCOL.md'ye yaz. Eski kayıtlar 2026-12-04'te silindi.
-- Depo: GitHub'da herkese açık. Kişisel bilgi (ad, e-posta, kullanıcı adlı yollar, sağlık bilgisi), ekran görüntüsü ve kayıt dosyası koyma.
+- Depo: GitHub'da herkese açık. Kişisel bilgi (ad, e-posta, kullanıcı adlı yollar, sağlık bilgisi), ekran görüntüsü ve kayıt dosyası koyma. Tek istisna (kullanıcı istedi): README için `docs/` altındaki uygulama arayüzü görüntüleri, klavyesiz geliştirme köprüsünden (`ui_shot.mjs`), içinde kişisel bilgi olmadan. Commit e-postası GitHub'ın noreply adresi.
 - Ortam: Windows, Python 3.13, `hidapi` 0.15 kurulu. Dongle bu PC'ye takılı, komutları Claude doğrudan çalıştırır.
 - Kural: firmware/flash/reset komutlarına dokunma.
 - Renk körü dostu: testlerde ve varsayılan paletlerde kırmızıyla yeşili birbirinden ayırt etmeye dayanan bir şey yapma (mavi, turuncu, sarı, beyaz karşıtlıkları kullan; durumu yalnızca renkle anlatma).
@@ -35,9 +40,9 @@ AULA F87 klavye (resmi F87 Pro uygulamasıyla çalışıyor), 2.4 GHz dongle ile
 - [x] Dongle kanalı bulundu, model ID `0x0B`
 - [x] Tek renk çalışıyor (sürekli gönderilince sabit)
 - [x] Tuş tuş renk (mod `0x10`, sürekli gönderim, gönderilmeyen tuşlar söner)
-- [ ] Yan barlar / yön tuşu üstü bar LED'leri
+- [ ] Yan barlar / yön tuşu üstü bar LED'leri: aday indeksler ve deneme aracı hazır (`tools\side_led_probe.py`), klavyeye bakarak denenmedi
 - [x] Efekt seçimi, kalıcı sabit renk, parlaklık, hız (0x44 / 0x04 / 0x09 blokları)
-- [ ] Renk bloğunun geri kalanı, tuş atama, makro
+- [ ] Renk bloğunun geri kalanı, tuş atama, makro (araştırma notu: PROTOCOL.md "Bilinmeyen"; Aula87 tuş atama komutu göndermez)
 - [x] Uygulama mimarisi (plan onaylandı)
 - [x] M0: iskelet, harita, protocol/blocks/transport, 20 test
 - [x] M1: DeviceWorker + efekt motoru + quantize (28 test; dalga 24 kare/sn; akış sırasında kalıcı yazma çalışıyor)
@@ -50,5 +55,7 @@ AULA F87 klavye (resmi F87 Pro uygulamasıyla çalışıyor), 2.4 GHz dongle ile
   - katmanlar: sürükle-sırala, karışım, opaklık
   - Inspector: renk, palet, açı, nokta ve tuş grubu alanları
   - klavyede tuş seçimi: tıkla, kutu, Alt ile çıkar
-- [ ] M3 kalan: donanım efekt paneli (16 efekt, parlaklık, hız, renk), profiller, çıkışta bırakılacak efekt
-- [ ] M4–M6: tuş atama, makrolar + programa göre profil, paketleme (exe en sona)
+- [x] M3 (2026-12-04): donanım efekt paneli (Aydınlatma > Klavye: efekt, renk, parlaklık, hız; uygulama kapalıyken klavye bunu oynatır), programa göre sahne (Profiller), Ayarlar sayfası
+- [x] Gece işleri (2026-12-04): sese tepki (ekolayzır, ses nabzı), Türkçe/İngilizce arayüz, tuş harfleri (ABD / ABD + Türkçe Q / Türkçe F / otomatik), kablolu bağlantı (yalnız tuş tuş ışık, denenmedi), tepside bellek bırakma (tepside ~40 MB, pencere açıkken ~245 MB), README (EN/TR, `docs/` görselleri)
+- [x] M6 paketleme: `.\tools\build_exe.ps1` (PyInstaller onedir, zip ~32 MB), temiz profilde ilk açılış denendi; GitHub sürümü v1.0.0
+- [ ] M4–M5: tuş atama, makrolar (klavyenin hafızasına yazan komutlar çözülmedi)

@@ -23,6 +23,22 @@ def _core(age: float) -> float:
     return math.exp(-max(age - 0.08, 0.0) / 0.15)
 
 
+EXIT = 2.5      # koşan ışık en uzak tuşu bu kadar kalınlık geçince biter (o tuşta kalan ışık %1'in altında)
+
+
+def _reach(d: np.ndarray, mask: np.ndarray, floor: float) -> np.ndarray:
+    """Her tuştan katmanın seçili tuşlarının en uzağına mesafe; sonsuz (o yoldan ulaşılamayan) tuşlar sayılmaz."""
+    m = np.where(mask[None, :] & np.isfinite(d), d, 0.0)
+    return np.maximum(m.max(axis=1), floor).astype(np.float32)
+
+
+def _runner(d: np.ndarray, r: float, width: float, far: float, edge: float) -> np.ndarray:
+    """r mesafesindeki ışık halkası (ya da kolu). Parlaklık en uzak tuşa (far) varana kadar 1'den edge'e iner, sonra
+    sabit kalır: ışık klavyenin ucuna gözle görülür halde varır, son tuşu geçince kendiliğinden söner."""
+    fade = 1.0 - (1.0 - edge) * min(r / far, 1.0)
+    return np.exp(-((d - r) / width) ** 2) * fade
+
+
 class Reactive(Layer):
     REACTIVE = True
     CATEGORY = "tepki"
@@ -75,7 +91,7 @@ class KeyGlow(Reactive):
 
 class _Burst(Reactive):
     """Her basışta zamanla büyüyüp sönen bir şekil; alt sınıf şeklin o anki parlaklığını verir."""
-    MAX = 24
+    MAX = 40
 
     def reset(self, ctx):
         super().reset(ctx)
@@ -84,18 +100,21 @@ class _Burst(Reactive):
     def shape(self, i: int, age: float, ctx) -> np.ndarray:
         raise NotImplementedError
 
+    def duration(self, i: int) -> float:
+        """i tuşundan başlayan şeklin ömrü (sn)."""
+        return self.p["life"]
+
     def render(self, t, ctx):
         for te, i, down in self.poll(t, ctx):
             if down:
                 self._b.append((te, i, self.pick()))
         self._b = self._b[-self.MAX:]
-        life = self.p["life"]
         a = np.zeros(ctx.n, dtype=np.float32)
         ci = np.zeros(ctx.n, dtype=np.int32)
         alive = []
         for ts, i, c in self._b:
             age = max(t - ts, 0.0)
-            if age >= life:
+            if age >= self.duration(i):
                 continue
             alive.append((ts, i, c))
             v = self.shape(i, age, ctx)
@@ -106,48 +125,64 @@ class _Burst(Reactive):
         return self._pal[ci % len(self._pal)], self._alpha(ctx, a)
 
 
-class Ripple(_Burst):
-    TYPE = "ripple"
-    NAME = "Halka dalgası"
-    DESCRIPTION = "Basılan tuştan dışa doğru yayılan bir ışık halkası."
-    PARAMS = (
-        colors(["#56B4E9", "#F0E442", "#E69F00"]), MODE,
-        speed(1.0, hint="1×: saniyede klavyenin yarısı"),
-        size("width", "Kalınlık", 0.05, 0.015, 0.25),
-        seconds("life", "Ömür", 1.2, 0.2, 4.0),
-    )
+class _Runner(_Burst):
+    """Basılan tuştan dışa koşan ışık: katmanın seçili tuşlarından en uzağına kadar gider, ömür ondan çıkar.
+    (Eskiden sabit ömürdü: köşedeki tuştan çıkan halka klavyenin ortasında sönüyordu.)"""
 
-    def shape(self, i, age, ctx):
-        r = age * 0.5 * self.p["speed"]
-        ring = np.exp(-((ctx.dist[i] - r) / self.p["width"]) ** 2) * (1.0 - age / self.p["life"]) ** 1.5
-        ring[i] = max(ring[i], _core(age))      # basılan tuş hemen parlasın
-        return ring
-
-
-class Cross(_Burst):
-    TYPE = "cross"
-    NAME = "Artı"
-    DESCRIPTION = "Işık basılan tuşun sırası ve sütunu boyunca dört yöne koşar."
-    PARAMS = (
-        colors(["#E69F00", "#56B4E9"]), MODE,
-        speed(1.0, hint="1×: saniyede klavyenin yarısı"),
-        size("width", "Kalınlık", 0.04, 0.015, 0.25),
-        seconds("life", "Ömür", 1.0, 0.2, 4.0),
-    )
+    def distances(self, ctx) -> np.ndarray:
+        """[N,N]: ışığın i tuşundan j tuşuna yol uzunluğu (inf: o tuşa gitmez)."""
+        raise NotImplementedError
 
     def setup(self, ctx):
         super().setup(ctx)
+        self._d = self.distances(ctx)
+        self._far = _reach(self._d, self._mask, ctx.unit)
+
+    def duration(self, i):
+        return (self._far[i] + EXIT * self.p["width"]) / (0.5 * self.p["speed"])
+
+    def shape(self, i, age, ctx):
+        r = age * 0.5 * self.p["speed"]
+        v = _runner(self._d[i], r, self.p["width"], self._far[i], self.p["edge"])
+        v[i] = max(v[i], _core(age))      # basılan tuş hemen parlasın
+        return v
+
+
+EDGE = fraction("edge", "Uçta parlaklık", 0.5, hint="ışık en uzak tuşa vardığında")
+
+
+class Ripple(_Runner):
+    TYPE = "ripple"
+    NAME = "Halka dalgası"
+    DESCRIPTION = "Basılan tuştan dışa doğru yayılan bir ışık halkası; klavyenin en uzak ucuna kadar gider."
+    PARAMS = (
+        colors(["#56B4E9", "#F0E442", "#E69F00"]), MODE,
+        speed(1.0, lo=0.2, hint="1×: saniyede klavyenin yarısı"),
+        size("width", "Kalınlık", 0.05, 0.015, 0.25),
+        EDGE,
+    )
+
+    def distances(self, ctx):
+        return ctx.dist
+
+
+class Cross(_Runner):
+    TYPE = "cross"
+    NAME = "Artı"
+    DESCRIPTION = "Işık basılan tuşun sırası ve sütunu boyunca dört yöne, sıranın ve sütunun sonuna kadar koşar."
+    PARAMS = (
+        colors(["#E69F00", "#56B4E9"]), MODE,
+        speed(1.0, lo=0.2, hint="1×: saniyede klavyenin yarısı"),
+        size("width", "Kalınlık", 0.04, 0.015, 0.25),
+        EDGE,
+    )
+
+    def distances(self, ctx):
         same_row = ctx.row[:, None] == ctx.row[None, :]
         dx = np.abs(ctx.x[:, None] - ctx.x[None, :])
         dy = np.abs(ctx.y[:, None] - ctx.y[None, :])
         same_col = dx < 0.55 * ctx.unit
-        self._d = np.where(same_row, dx, np.where(same_col, dy, np.inf)).astype(np.float32)
-
-    def shape(self, i, age, ctx):
-        r = age * 0.5 * self.p["speed"]
-        v = np.exp(-((self._d[i] - r) / self.p["width"]) ** 2) * (1.0 - age / self.p["life"]) ** 1.5
-        v[i] = max(v[i], _core(age))
-        return v
+        return np.where(same_row, dx, np.where(same_col, dy, np.inf)).astype(np.float32)
 
 
 class Spread(_Burst):

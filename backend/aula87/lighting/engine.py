@@ -8,6 +8,9 @@ düz akışta tek kayıp bütün klavyeyi yanlış renge "flaş" ettiriyordu. H�
 kayba göre ayarlıyor); kare süresi = paket sayısı × aralık. Bütçe (paket/kare) sabit, renk sayısı ona göre ayarlanır.
 Az tuşlu ya da az renkli kareler daha kısa olduğu için daha hızlı akar (en fazla max_fps).
 
+Kablolu bağlantıda (worker.kind == "wired") kare tek bir rapordur: renk sınırı ve paket bütçesi yok, renkler olduğu
+gibi gider, kare hızı max_fps.
+
 Sahne (Scene) değişmez bir nesnedir; set_scene() tek bir referans atamasıyla değiştirir, kilit gerekmez.
 """
 from __future__ import annotations
@@ -22,6 +25,7 @@ import numpy as np
 
 from ..device import protocol as P
 from ..device.transport import MIN_GAP
+from ..device.wired import ReportBuilder
 from ..events import EventBus
 from ..layout import Layout
 from .layers import Ctx, Layer
@@ -83,6 +87,7 @@ class Engine:
         self._slack = 0
         self.ctx = Ctx(layout, feed)
         self.leds = [k.led for k in layout.keys]
+        self._report = ReportBuilder(self.leds)     # kablolu bağlantının karesi
         self._scene: Scene | None = None
         self._prime = True        # akışın ilk karesi bütçe kadar pakete tamamlanır (bkz. aligned_packets)
         self._uniform_run = 0
@@ -211,13 +216,23 @@ class Engine:
         self.stats.update(colors=len(palette), packets=len(pkts), budget=budget)
         return pkts, q
 
-    def next_frame(self, now: float) -> list[list[int]] | None:
-        """DeviceWorker çağırır (worker thread'inde): `now` anındaki kareyi üretir."""
+    def wired_frame(self, t: float, scene: Scene) -> tuple[list[bytes], np.ndarray]:
+        """Kablolu bağlantının karesi: tek rapor, renkler olduğu gibi (renk sınırı yok)."""
+        u8 = self.render(t, scene)
+        lit = u8[u8.any(axis=1)].astype(np.uint32)
+        colors = len(np.unique(lit[:, 0] << 16 | lit[:, 1] << 8 | lit[:, 2])) if len(lit) else 0
+        self.stats.update(colors=colors, packets=1, budget=1)
+        return [self._report(u8)], u8
+
+    def next_frame(self, now: float) -> list | None:
+        """DeviceWorker çağırır (worker thread'inde): `now` anındaki kareyi üretir (alıcı paketleri ya da kablolu
+        bağlantıda tek rapor)."""
         scene = self._scene
         if scene is None:
             return None
+        wired = getattr(self.worker, "kind", None) == "wired"
         with self._lock:
-            pkts, q = self.frame(now - self._t0, scene)
+            pkts, q = (self.wired_frame if wired else self.frame)(now - self._t0, scene)
         self.last_colors, self.last_frame_at = q, now
         self.frame_seq += 1
         self._frames += 1

@@ -14,10 +14,12 @@ import { AlertDialog, DropdownMenu, HoverCard, Tabs } from 'radix-ui'
 import { useEffect, useMemo, useState } from 'react'
 import type { EffectSchema, Preset, Preview } from '../../bridge/types'
 import { editor } from '../../store/editor'
-import { actions, useApp } from '../../store/app'
+import { actions, useApp, type LeftTab } from '../../store/app'
 import { MiniBoard } from '../KeyboardView'
 import { Badge, Button, IconButton, menuContent, MenuItem, MenuSeparator } from '../ui'
 import { loadPosters, loadPreview } from './effects'
+import { HardwareList } from './Hardware'
+import { getLang, t, tx } from '../../i18n'
 import { MiniCanvas } from './MiniCanvas'
 
 // ---- sahneler ------------------------------------------------------------------------------------------
@@ -28,17 +30,17 @@ function ConfirmDelete({ p, open, onOpenChange }: { p: Preset; open: boolean; on
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[340px] -translate-x-1/2 -translate-y-1/2 rounded-lg bg-raised p-4 shadow-pop outline-none">
-          <AlertDialog.Title className="text-md font-medium text-text">“{p.name}” silinsin mi?</AlertDialog.Title>
+          <AlertDialog.Title className="text-md font-medium text-text">{t('“{name}” silinsin mi?', { name: p.name })}</AlertDialog.Title>
           <AlertDialog.Description className="mt-1.5 text-sm text-muted">
-            Sahne ve bütün katmanları silinir. Bu geri alınamaz.
+            {t('Sahne ve bütün katmanları silinir. Bu geri alınamaz.')}
           </AlertDialog.Description>
           <div className="mt-4 flex justify-end gap-2">
             <AlertDialog.Cancel asChild>
-              <Button>Vazgeç</Button>
+              <Button>{t('Vazgeç')}</Button>
             </AlertDialog.Cancel>
             <AlertDialog.Action asChild>
               <Button primary icon={TrashIcon} onClick={() => void editor.deleteScene(p.id)}>
-                Sil
+                {t('Sil')}
               </Button>
             </AlertDialog.Action>
           </div>
@@ -53,7 +55,8 @@ function SceneRow({ p, active }: { p: Preset; active: boolean }) {
   const [renaming, setRenaming] = useState(false)
   const [menu, setMenu] = useState(false)
   const [confirm, setConfirm] = useState(false)
-  const sub = p.hint || `${p.layers.length} katman`
+  const name = p.builtin ? tx(p.name) : p.name
+  const sub = (p.builtin ? tx(p.hint) : p.hint) || t('{n} katman', { n: p.layers.length })
 
   return (
     <div
@@ -81,7 +84,7 @@ function SceneRow({ p, active }: { p: Preset; active: boolean }) {
             autoFocus
             defaultValue={p.name}
             spellCheck={false}
-            aria-label="Sahne adı"
+            aria-label={t('Sahne adı')}
             onClick={(e) => e.stopPropagation()}
             onFocus={(e) => e.target.select()}
             onBlur={(e) => {
@@ -96,10 +99,10 @@ function SceneRow({ p, active }: { p: Preset; active: boolean }) {
             className="h-[22px] w-full rounded-sm border border-line-strong bg-base px-1 text-base text-text outline-none"
           />
         ) : (
-          <div className={`truncate text-base ${active ? 'text-text' : 'text-dim'}`}>{p.name}</div>
+          <div className={`truncate text-base ${active ? 'text-text' : 'text-dim'}`}>{name}</div>
         )}
         <div className="flex items-center gap-1.5">
-          {p.modified && <Badge tone="tally">Düzenlendi</Badge>}
+          {p.modified && <Badge tone="tally">{t('Düzenlendi')}</Badge>}
           <span className="truncate text-xs text-muted">{sub}</span>
         </div>
       </div>
@@ -107,7 +110,7 @@ function SceneRow({ p, active }: { p: Preset; active: boolean }) {
         <DropdownMenu.Trigger asChild>
           <IconButton
             icon={DotsThreeIcon}
-            label="Sahne işlemleri"
+            label={t('Sahne işlemleri')}
             tip={false}
             className={menu ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}
             onClick={(e) => e.stopPropagation()}
@@ -123,20 +126,20 @@ function SceneRow({ p, active }: { p: Preset; active: boolean }) {
             onCloseAutoFocus={(e) => e.preventDefault()}
           >
             <MenuItem icon={CopyIcon} onSelect={() => void editor.createScene(p.id)}>
-              Kopyasını oluştur
+              {t('Kopyasını oluştur')}
             </MenuItem>
             <MenuItem icon={PencilSimpleIcon} onSelect={() => setRenaming(true)}>
-              Yeniden adlandır
+              {t('Yeniden adlandır')}
             </MenuItem>
             {p.builtin ? (
               <MenuItem icon={ArrowCounterClockwiseIcon} disabled={!p.modified} onSelect={() => void editor.resetScene(p.id)}>
-                Varsayılana döndür
+                {t('Varsayılana döndür')}
               </MenuItem>
             ) : (
               <>
                 <MenuSeparator />
                 <MenuItem icon={TrashIcon} onSelect={() => setConfirm(true)}>
-                  Sil…
+                  {t('Sil…')}
                 </MenuItem>
               </>
             )}
@@ -169,15 +172,15 @@ function NewSceneMenu() {
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <IconButton icon={PlusIcon} label="Yeni sahne" />
+        <IconButton icon={PlusIcon} label={t('Yeni sahne')} />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} className={menuContent}>
           <MenuItem icon={FileIcon} onSelect={() => void editor.createScene()}>
-            Boş sahne
+            {t('Boş sahne')}
           </MenuItem>
           <MenuItem icon={CopyIcon} onSelect={() => void editor.createScene(active)}>
-            Etkin sahnenin kopyası
+            {t('Etkin sahnenin kopyası')}
           </MenuItem>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -193,12 +196,12 @@ function SceneList() {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto pb-3">
       <SceneGroup
-        title="Kendi sahnelerin"
+        title={t('Kendi sahnelerin')}
         items={mine}
         active={active}
-        empty="Henüz yok. + ile boş bir sahne başlat ya da bir hazır sahnenin kopyasını oluştur."
+        empty={t('Henüz yok. + ile boş bir sahne başlat ya da bir hazır sahnenin kopyasını oluştur.')}
       />
-      <SceneGroup title="Hazır sahneler" items={builtin} active={active} />
+      <SceneGroup title={t('Hazır sahneler')} items={builtin} active={active} />
     </div>
   )
 }
@@ -221,12 +224,16 @@ function EffectPreview({ e, poster }: { e: EffectSchema; poster: string | null }
         <MiniCanvas geom={geom} poster={poster} frames={clip?.frames} fps={clip?.fps} />
       </div>
       <div className="mt-2.5 flex items-center gap-2">
-        <span className="text-md font-medium text-text">{e.name}</span>
-        {e.reactive && <Badge tone="info">Tuşa tepki</Badge>}
+        <span className="text-md font-medium text-text">{tx(e.name)}</span>
+        {e.reactive && <Badge tone="info">{t('Tuşa tepki')}</Badge>}
+        {e.category === 'ses' && <Badge tone="info">{t('Sese tepki')}</Badge>}
       </div>
-      <p className="mt-1 text-sm leading-[17px] text-muted">{e.description}</p>
-      {e.reactive && <p className="mt-1.5 text-xs text-faint">Önizlemede yazma taklidi oynar; klavyede senin basışlarına tepki verir.</p>}
-      <p className="mt-2 text-xs text-faint">Çift tıkla: seçili katmanın üstüne ekle</p>
+      <p className="mt-1 text-sm leading-[17px] text-muted">{tx(e.description)}</p>
+      {e.reactive && <p className="mt-1.5 text-xs text-faint">{t('Önizlemede yazma taklidi oynar; klavyede senin basışlarına tepki verir.')}</p>}
+      {e.category === 'ses' && (
+        <p className="mt-1.5 text-xs text-faint">{t('Önizlemede örnek bir müzik oynar; klavyede bilgisayarın çaldığı sese tepki verir. Mikrofon kullanılmaz.')}</p>
+      )}
+      <p className="mt-2 text-xs text-faint">{t('Çift tıkla: seçili katmanın üstüne ekle')}</p>
     </>
   )
 }
@@ -247,11 +254,12 @@ function EffectRow({ e, poster }: { e: EffectSchema; poster: string | null }) {
           <div className="w-[54px] shrink-0 overflow-hidden rounded-xs">
             <MiniCanvas geom={geom} poster={poster} />
           </div>
-          <span className="min-w-0 flex-1 truncate text-base text-dim group-hover:text-text">{e.name}</span>
-          {e.reactive && <Badge tone="info">Tepki</Badge>}
+          <span className="min-w-0 flex-1 truncate text-base text-dim group-hover:text-text">{tx(e.name)}</span>
+          {e.reactive && <Badge tone="info">{t('Tepki')}</Badge>}
+          {e.category === 'ses' && <Badge tone="info">{t('Ses')}</Badge>}
           <IconButton
             icon={PlusIcon}
-            label={`${e.name}: katman olarak ekle`}
+            label={t('{name}: katman olarak ekle', { name: tx(e.name) })}
             tip={false}
             disabled={full}
             className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
@@ -268,7 +276,7 @@ function EffectRow({ e, poster }: { e: EffectSchema; poster: string | null }) {
   )
 }
 
-const norm = (s: string) => s.toLocaleLowerCase('tr-TR')
+const norm = (s: string) => s.toLocaleLowerCase(getLang() === 'en' ? 'en-US' : 'tr-TR')
 
 function EffectList() {
   const catalog = useApp((s) => s.catalog)
@@ -283,7 +291,7 @@ function EffectList() {
   }, [])
   const match = useMemo(() => {
     const n = norm(q.trim())
-    return (e: EffectSchema) => !n || norm(e.name).includes(n) || norm(e.description).includes(n)
+    return (e: EffectSchema) => !n || norm(tx(e.name)).includes(n) || norm(tx(e.description)).includes(n)
   }, [q])
   const shown = catalog.effects.filter(match)
 
@@ -295,12 +303,12 @@ function EffectList() {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Efekt ara"
+            placeholder={t('Efekt ara')}
             spellCheck={false}
             className="min-w-0 flex-1 bg-transparent text-sm text-text outline-none placeholder:text-faint"
           />
           {q && (
-            <button aria-label="Aramayı temizle" onClick={() => setQ('')} className="text-faint hover:text-text">
+            <button aria-label={t('Aramayı temizle')} onClick={() => setQ('')} className="text-faint hover:text-text">
               <XIcon size={12} />
             </button>
           )}
@@ -313,7 +321,7 @@ function EffectList() {
           return (
             <section key={c.id}>
               <div className="label flex h-8 items-end px-3.5 pb-1.5">
-                {c.name}
+                {tx(c.name)}
                 <span className="num ml-1.5 text-faint">{items.length}</span>
               </div>
               {items.map((e) => (
@@ -322,7 +330,7 @@ function EffectList() {
             </section>
           )
         })}
-        {shown.length === 0 && <p className="px-3.5 pt-4 text-sm text-muted">“{q}” ile eşleşen efekt yok.</p>}
+        {shown.length === 0 && <p className="px-3.5 pt-4 text-sm text-muted">{t('“{q}” ile eşleşen efekt yok.', { q })}</p>}
       </div>
     </div>
   )
@@ -342,14 +350,15 @@ function TabTrigger({ value, children }: { value: string; children: string }) {
 }
 
 export function LeftPanel() {
-  const [tab, setTab] = useState('scenes')
+  const tab = useApp((s) => s.leftTab)
   return (
     <aside className="row-span-2 flex min-h-0 flex-col border-r border-line bg-panel">
-      <Tabs.Root value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
+      <Tabs.Root value={tab} onValueChange={(v) => actions.setLeftTab(v as LeftTab)} className="flex min-h-0 flex-1 flex-col">
         <div className="flex h-9 shrink-0 items-center border-b border-line pl-1 pr-1.5">
           <Tabs.List className="flex h-full">
-            <TabTrigger value="scenes">Sahneler</TabTrigger>
-            <TabTrigger value="effects">Efektler</TabTrigger>
+            <TabTrigger value="scenes">{t('Sahneler')}</TabTrigger>
+            <TabTrigger value="effects">{t('Efektler')}</TabTrigger>
+            <TabTrigger value="keyboard">{t('Klavye')}</TabTrigger>
           </Tabs.List>
           <div className="flex-1" />
           {tab === 'scenes' && <NewSceneMenu />}
@@ -359,6 +368,9 @@ export function LeftPanel() {
         </Tabs.Content>
         <Tabs.Content value="effects" className="flex min-h-0 flex-1 flex-col outline-none">
           <EffectList />
+        </Tabs.Content>
+        <Tabs.Content value="keyboard" className="flex min-h-0 flex-1 flex-col outline-none">
+          <HardwareList />
         </Tabs.Content>
       </Tabs.Root>
     </aside>

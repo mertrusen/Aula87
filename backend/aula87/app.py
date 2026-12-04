@@ -2,15 +2,20 @@
 buradan konuşur.
 
 Durum değişiklikleri `listen()` ile kaydolan dinleyicilere (arayüz itici) arayüzün sözleşmesindeki biçimde gider:
-  device   {connected, awake, model, modelId}
+  device   {connected, awake, model, modelId, link}      (link: "dongle" alıcı, "wired" USB kablosu, None)
   link     {spacingMs, lossPct, probes, lost}
   stream   {fps, colors, packets, budget, pps}
-  lighting {enabled, preset, brightness}
+  lighting {enabled, preset, brightness, profile}        (preset: klavyede oynayan sahne; profile: {exe, name} | None)
   scenes   [{id, name, hint, builtin, modified, layers, thumb}]   (sahne listesi değişti / küçük resimler yenilendi)
+  settings {language, legends, closeToTray, startWithWindows, autostartAvailable, profilesEnabled, profiles, system}
 
 Sahne düzenleme: arayüz düzenlenen sahnenin tek sahibi, çağrının sonucunu alır (yankı olayı yok; sürgü sürüklenirken
 eski bir yankı değeri geri itmesin). Etkin sahnede ayar değişince motordaki katman nesnesi yerinde güncellenir
 (animasyon sürer); katman eklenip çıkınca sahne, var olan katman nesneleri korunarak yeniden kurulur.
+
+Profiller: bir program öne gelince (system/foreground.py) kuralındaki sahne oynar; ayarlardaki sahne (settings.scene)
+değişmez, program kapanınca ona dönülür. Program öndeyken elle sahne seçilirse o programın profili, başka bir program
+öne gelene kadar uygulanmaz (elle seçim kazanır).
 """
 from __future__ import annotations
 
@@ -20,18 +25,32 @@ import threading
 import time
 from typing import Any, Callable
 
-from . import __version__
-from .config.store import Settings, SettingsStore
+from pydantic import ValidationError
+
+from . import __version__, i18n
+from .config.store import Profile, Settings, SettingsStore
+from .debounce import Debounce
+from .device import models
+from .device.hardware import HardwareEffects
 from .device.worker import DeviceWorker
 from .events import EventBus
 from .layout import Layout
+from .paths import resource
 from .lighting import scenes
 from .lighting.engine import PACKET_BUDGET, Engine, Scene
 from .lighting.feed import KeyFeed
 from .lighting.layers import ALL, TYPES, Ctx, Layer, catalog, default_spec, create as create_layer
 from .lighting.library import LibraryError, SceneLibrary
+from .system import autostart
+from .system import locale as syslocale
 
 log = logging.getLogger(__name__)
+
+# arayüzdeki ayar adı -> Settings alanı (doğrudan atanabilenler)
+SETTING_FIELDS = {"language": "language", "legends": "legends", "closeToTray": "close_to_tray",
+                  "profilesEnabled": "profiles_enabled"}
+MAX_PROFILES = 50
+OWN_PROGRAMS = ("python.exe", "pythonw.exe", "aula87.exe", "msedgewebview2.exe")
 
 Listener = Callable[[str, dict], None]
 SAVE_DELAY = 1.0      # ayarlar son değişiklikten bu kadar sonra diske yazılır (parlaklık sürüklenirken)
@@ -51,6 +70,7 @@ class NullWorker:
     source = None
     spacing = 0.008
     connected = False
+    kind = None
     awake = None
     model_id = None
 
@@ -70,42 +90,9 @@ class NullWorker:
         pass
 
 
-class _Debounce:
-    """Son çağrıdan `delay` sn sonra bir kez çalıştırır (ayar/sahne kaydı, küçük resim)."""
-
-    def __init__(self, delay: float, fn: Callable[[], None]):
-        self.delay = delay
-        self.fn = fn
-        self._timer: threading.Timer | None = None
-        self._lock = threading.Lock()
-
-    def poke(self) -> None:
-        with self._lock:
-            if self._timer is not None:
-                self._timer.cancel()
-            self._timer = threading.Timer(self.delay, self._fire)
-            self._timer.daemon = True
-            self._timer.start()
-
-    def _fire(self) -> None:
-        with self._lock:
-            self._timer = None
-        self.fn()
-
-    def flush(self) -> None:
-        """Bekleyen varsa hemen çalıştır."""
-        with self._lock:
-            pending = self._timer is not None
-            if pending:
-                self._timer.cancel()
-                self._timer = None
-        if pending:
-            self.fn()
-
-
 class App:
     def __init__(self, worker: Any = None, store: SettingsStore | None = None, layout: Layout | None = None,
-                 keyboard: bool = True):
+                 keyboard: bool = True, programs: bool | None = None, audio: bool | None = None):
         self.bus = EventBus()
         self.layout = layout or Layout.load()
         self.store = store or SettingsStore()
@@ -123,6 +110,11 @@ class App:
         self.library = SceneLibrary(self.store.path.parent / "scenes.json")
         if self.library.get(self.settings.scene) is None:
             self.settings.scene = self.library.all()[0]["id"]
+        # klavyenin kendi efekti (yazılım ışığı kapalıyken ve uygulama kapanınca görünen)
+        cfg = self.store.path.parent
+        self.hardware = HardwareEffects(self.worker, self.bus, cfg / "hw_colors.bin", resource("colors_template.bin"),
+                                        cfg / "settings_block_backup.bin",
+                                        on_change=lambda st: self._emit("hardware", st))
         self._lock = threading.RLock()          # sahne düzenleme + motor senkronu
         self._live: dict[str, Layer] = {}        # etkin sahnenin katman nesneleri (katman id -> nesne)
         self._thumbs: dict[str, str] = {}
@@ -134,9 +126,22 @@ class App:
         self._stream_at = 0.0
         self._link = {"spacingMs": round(getattr(self.worker, "spacing", 0.008) * 1000, 2), "lossPct": 0.0,
                       "probes": 0, "lost": 0}
-        self._save_settings = _Debounce(SAVE_DELAY, self.save_now)
-        self._save_library = _Debounce(SAVE_DELAY, self._write_library)
-        self._thumb_job = _Debounce(THUMB_DELAY, self._refresh_thumbs)
+        self._save_settings = Debounce(SAVE_DELAY, self.save_now)
+        self._save_library = Debounce(SAVE_DELAY, self._write_library)
+        self._thumb_job = Debounce(THUMB_DELAY, self._refresh_thumbs)
+        # profiller: öndeki program, etkin kural, elle seçimle bu program için askıya alınan kural
+        self._foreground = ""
+        self._dismissed = ""
+        self._profile: Profile | None = None
+        self.watcher = None
+        if keyboard if programs is None else programs:
+            from .system.foreground import ForegroundWatcher
+            self.watcher = ForegroundWatcher(self._on_foreground)
+        # sese tepki efektleri: gerçek ses yalnızca klavyede oynayan sahnede (önizlemeler belirli bir "müzik" çalar);
+        # yakalama ilk okumada açılır, efekt kalkınca kendiliğinden kapanır
+        if keyboard if audio is None else audio:
+            from .audio import AudioMeter
+            self.engine.ctx.audio = AudioMeter()
         self.bus.subscribe("device.connected", lambda t, d: self._emit("device", self.device_state()))
         self.bus.subscribe("device.disconnected", self._on_disconnected)
         self.bus.subscribe("device.link", self._on_link)
@@ -149,9 +154,15 @@ class App:
             self.keyboard.start()
         self.worker.start()
         self._apply()
+        if self.watcher is not None:
+            self.watcher.start()
 
     def stop(self) -> None:
+        if self.watcher is not None:
+            self.watcher.stop()
         self.engine.set_scene(None)
+        self.hardware.flush()     # bekleyen donanım efekti yazması kaybolmasın
+        self.hardware.wait_idle(3.0)
         time.sleep(0.15)          # son "dur" klavyeye gitsin
         self.worker.stop()
         self.worker.join(2)
@@ -181,18 +192,28 @@ class App:
         w = self.worker
         model_id = getattr(w, "model_id", None)
         connected = bool(getattr(w, "connected", False))
-        if model_id == self.layout.model_id:
-            model = f"AULA {self.layout.model}"
-        elif model_id is None:
-            model = None
-        else:
-            model = f"Bilinmeyen model 0x{model_id:02X}"
+        link = getattr(w, "kind", None) if connected else None
         return {"connected": connected, "awake": getattr(w, "awake", None) if connected else None,
-                "model": model, "modelId": model_id}
+                "model": models.name(model_id), "modelId": model_id, "link": link}
 
     def lighting_state(self) -> dict:
         s = self.settings
-        return {"enabled": s.lighting_enabled, "preset": s.scene, "brightness": round(s.brightness, 3)}
+        p = self._profile
+        return {"enabled": s.lighting_enabled, "preset": self.active_scene, "brightness": round(s.brightness, 3),
+                "profile": {"exe": p.exe, "name": p.name or p.exe} if p is not None else None}
+
+    @property
+    def active_scene(self) -> str:
+        """Klavyede oynayan sahne: etkin profilinki ya da ayarlardaki."""
+        p = self._profile
+        return p.scene if p is not None else self.settings.scene
+
+    def settings_state(self) -> dict:
+        s = self.settings
+        return {"language": s.language, "legends": s.legends, "closeToTray": s.close_to_tray,
+                "startWithWindows": autostart.is_enabled(), "autostartAvailable": autostart.available(),
+                "profilesEnabled": s.profiles_enabled, "profiles": [p.model_dump() for p in s.profiles],
+                "system": {"language": syslocale.ui_language(), "legends": syslocale.keyboard_legends()}}
 
     def stream_state(self) -> dict:
         return dict(self._stream)
@@ -224,7 +245,94 @@ class App:
     def snapshot(self) -> dict:
         return {"version": __version__, "device": self.device_state(), "link": self.link_state(),
                 "stream": self.stream_state(), "lighting": self.lighting_state(), "presets": self.presets(),
-                "catalog": self._catalog}
+                "catalog": self._catalog, "hardware": self.hardware.state(), "settings": self.settings_state()}
+
+    # ---- ayarlar ve profiller -------------------------------------------------------------------------
+    def set_settings(self, changes: dict) -> dict:
+        s = self.settings
+        for key, value in changes.items():
+            if key in SETTING_FIELDS:
+                try:
+                    setattr(s, SETTING_FIELDS[key], value)
+                except ValidationError:
+                    raise ValueError(f"geçersiz ayar: {key}") from None
+            elif key == "profiles":
+                s.profiles = self._clean_profiles(value)
+            elif key == "startWithWindows":
+                if not autostart.set_enabled(bool(value)):
+                    raise ValueError("Windows ile başlatma yalnızca kurulu sürümde (Aula87.exe) ayarlanabilir.")
+            else:
+                raise ValueError(f"bilinmeyen ayar: {key}")
+        self.save_soon()
+        if "profiles" in changes or "profilesEnabled" in changes:
+            self._update_profile()
+        state = self.settings_state()
+        self._emit("settings", state)
+        return state
+
+    @staticmethod
+    def _clean_profiles(value) -> list[Profile]:
+        if not isinstance(value, list) or len(value) > MAX_PROFILES:
+            raise ValueError("geçersiz profil listesi")
+        out: list[Profile] = []
+        for item in value:
+            if not isinstance(item, dict):
+                raise ValueError("geçersiz profil")
+            # yalnızca dosya adı, küçük harf: "C:\...\AfterFX.exe" yapıştırılsa da çalışsın
+            exe = str(item.get("exe", "")).strip().strip('"').replace("/", "\\").rsplit("\\", 1)[-1].lower()
+            if exe and not exe.endswith(".exe"):
+                exe += ".exe"
+            if not exe or exe == ".exe":
+                raise ValueError("programın adı boş")
+            if any(p.exe == exe for p in out):
+                raise ValueError(f"{exe} için zaten bir kural var")
+            try:
+                out.append(Profile(exe=exe, name=str(item.get("name") or "").strip()[:80],
+                                   scene=str(item.get("scene") or "")))
+            except ValidationError:
+                raise ValueError("geçersiz profil: sahne seçilmedi") from None
+        return out
+
+    def programs(self) -> list[str]:
+        """Şu an görünür penceresi olan programlar (profil eklerken seçmek için)."""
+        from .system.foreground import running_programs
+        return [p for p in running_programs() if p not in OWN_PROGRAMS]
+
+    def _match_profile(self) -> Profile | None:
+        s = self.settings
+        exe = self._foreground
+        if not (s.profiles_enabled and s.lighting_enabled and exe) or exe == self._dismissed:
+            return None
+        for p in s.profiles:
+            if p.exe == exe and self.library.get(p.scene) is not None:
+                return p
+        return None
+
+    def _on_foreground(self, exe: str) -> None:
+        self._foreground = exe
+        if exe != self._dismissed:
+            self._dismissed = ""          # başka program öne geldi: elle seçimin askısı biter
+        self._update_profile()
+
+    def _update_profile(self) -> None:
+        """Öndeki programa göre kuralı seç; klavyede oynayan sahne değiştiyse kur."""
+        with self._lock:
+            before = (self._profile, self.active_scene)
+            self._profile = self._match_profile()
+            if (self._profile, self.active_scene) == before:
+                return
+            if self.settings.lighting_enabled and self.active_scene != before[1]:
+                self._apply()
+        state = self.lighting_state()
+        self._emit("lighting", state)
+
+    # ---- klavyenin kendi efekti -----------------------------------------------------------------------
+    def set_hardware(self, changes: dict) -> dict:
+        """Donanım efektini değiştirir. Klavyede görünsün diye yazılım ışığı kapanır (sahne seçince geri gelir)."""
+        state = self.hardware.set(changes)
+        if self.settings.lighting_enabled:
+            self.set_enabled(False)
+        return state
 
     # ---- ışık ----------------------------------------------------------------------------------------
     def set_scene(self, scene_id: str) -> dict:
@@ -232,6 +340,8 @@ class App:
             raise ValueError(f"böyle bir sahne yok: {scene_id}")
         self.settings.scene = scene_id
         self.settings.lighting_enabled = True
+        if self._profile is not None:     # elle seçim kazanır: bu program öndeyken kuralı uygulanmaz
+            self._dismissed = self._foreground
         return self._lighting_changed(apply=True)
 
     def set_enabled(self, enabled: bool) -> dict:
@@ -254,8 +364,9 @@ class App:
     def _apply(self) -> None:
         with self._lock:
             s = self.settings
+            self._profile = self._match_profile()
             if s.lighting_enabled:
-                spec = self.library.get(s.scene)
+                spec = self.library.get(self.active_scene)
                 self._live = {ls["id"]: create_layer(ls) for ls in spec["layers"]}
                 self.engine.set_scene(Scene(tuple(self._live.values()), s.brightness))
             else:
@@ -268,7 +379,7 @@ class App:
         s = self.settings
         if not s.lighting_enabled:
             return
-        spec = self.library.get(s.scene)
+        spec = self.library.get(self.active_scene)
         live: dict[str, Layer] = {}
         for ls in spec["layers"]:
             obj = self._live.get(ls["id"])
@@ -285,7 +396,8 @@ class App:
 
     def create_scene(self, name: str | None = None, source: str | None = None) -> dict:
         with self._lock:
-            spec = self.library.create(name, source)
+            lang = i18n.resolve(self.settings.language)
+            spec = self.library.create(name, source, tr=lambda s: i18n.tr(s, lang))
             self._changed(spec["id"], list_now=True)
             self.set_scene(spec["id"])
             return self.library.info(spec["id"])
@@ -294,25 +406,27 @@ class App:
         with self._lock:
             self.library.rename(scene_id, name)
             self._changed(scene_id, thumb=False, list_now=True)
-            if scene_id == self.settings.scene:
+            if scene_id == self.active_scene:
                 self._emit("lighting", self.lighting_state())      # tepsi başlığı
             return self.library.info(scene_id)
 
     def delete_scene(self, scene_id: str) -> dict:
         with self._lock:
+            playing = scene_id == self.active_scene
             self.library.delete(scene_id)
             self._thumbs.pop(scene_id, None)
             self._save_library.poke()
             if self.settings.scene == scene_id:
                 self.settings.scene = self.library.all()[0]["id"]
+            if playing:                        # profilin sahnesi silindiyse kural da devre dışı kalır
                 self._lighting_changed(apply=True)
             self._emit("scenes", self.presets())
-            return {"active": self.settings.scene}
+            return {"active": self.active_scene}
 
     def reset_scene(self, scene_id: str) -> dict:
         with self._lock:
             self.library.reset(scene_id)
-            if scene_id == self.settings.scene:
+            if scene_id == self.active_scene:
                 self._apply()                  # parametreler topluca değişti: baştan kur
             self._changed(scene_id, list_now=True)
             return self.library.info(scene_id)
@@ -326,7 +440,7 @@ class App:
     def update_layer(self, scene_id: str, layer_id: str, changes: dict) -> dict:
         with self._lock:
             layer, applied = self.library.update_layer(scene_id, layer_id, changes)
-            if applied and scene_id == self.settings.scene:
+            if applied and scene_id == self.active_scene:
                 obj = self._live.get(layer_id)
                 if obj is not None:
                     fields = {k: v for k, v in applied.items() if k != "params"}
@@ -355,7 +469,7 @@ class App:
     def _changed(self, scene_id: str, structure: bool = False, thumb: bool = True, list_now: bool = False) -> None:
         if structure:
             list_now = True
-            if scene_id == self.settings.scene:
+            if scene_id == self.active_scene:
                 self._sync_live()
         if thumb:
             self._dirty.add(scene_id)

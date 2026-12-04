@@ -17,6 +17,8 @@ import {
 import { DropdownMenu } from 'radix-ui'
 import { useState } from 'react'
 import type { LayerSpec } from '../../bridge/types'
+import { t, tx } from '../../i18n'
+import { pct } from '../../lib/format'
 import { expandKeys, selectionKind } from '../../lib/keys'
 import { editor } from '../../store/editor'
 import { useApp } from '../../store/app'
@@ -36,11 +38,11 @@ function keysLabel(l: LayerSpec): string {
   const { geom, catalog } = useApp.getState()
   if (l.type === 'groupColors') {
     const n = (l.params.groups as { keys: string[] }[] | undefined)?.length ?? 0
-    return `${n} grup`
+    return t('{n} grup', { n })
   }
   const kind = selectionKind(l.keys, geom)
-  if (kind === 'custom') return `${expandKeys(l.keys, geom).length} tuş`
-  return catalog.groups.find((g) => g.id === kind)?.name ?? kind
+  if (kind === 'custom') return t('{n} tuş', { n: expandKeys(l.keys, geom).length })
+  return tx(catalog.groups.find((g) => g.id === kind)?.name) || kind
 }
 
 function BlendMenu({ l }: { l: LayerSpec }) {
@@ -53,16 +55,16 @@ function BlendMenu({ l }: { l: LayerSpec }) {
           onClick={(e) => e.stopPropagation()}
           className="flex h-[22px] min-w-0 items-center justify-between gap-1 rounded-sm px-1.5 text-sm text-muted hover:bg-hover hover:text-text data-[state=open]:bg-hover"
         >
-          <span className="truncate">{cur?.name ?? l.blend}</span>
+          <span className="truncate">{tx(cur?.name) || l.blend}</span>
           <CaretDownIcon size={10} className="shrink-0" />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="start" sideOffset={4} className={menuContent} onClick={(e) => e.stopPropagation()}>
-          <div className="label px-2 pb-1 pt-1.5">Karışım</div>
+          <div className="label px-2 pb-1 pt-1.5">{t('Karışım')}</div>
           {blends.map((b) => (
             <MenuItem key={b.id} icon={b.id === l.blend ? CheckIcon : undefined} onSelect={() => editor.update(l.id, { blend: b.id })}>
-              {b.name}
+              {tx(b.name)}
             </MenuItem>
           ))}
         </DropdownMenu.Content>
@@ -74,6 +76,7 @@ function BlendMenu({ l }: { l: LayerSpec }) {
 function LayerRow({ l, selected }: { l: LayerSpec; selected: boolean }) {
   const effects = useEffects()
   const e = effects.get(l.type)
+  const ename = tx(e?.name)
   const Icon = CATEGORY_ICON[e?.category ?? 'temel']
   const [renaming, setRenaming] = useState(false)
   const [menu, setMenu] = useState(false)
@@ -100,7 +103,7 @@ function LayerRow({ l, selected }: { l: LayerSpec; selected: boolean }) {
         ref={setActivatorNodeRef}
         {...attributes}
         {...listeners}
-        aria-label="Sırasını değiştirmek için sürükle"
+        aria-label={t('Sırasını değiştirmek için sürükle')}
         className="grid h-full cursor-grab place-items-center text-faint hover:text-dim active:cursor-grabbing"
         onClick={(ev) => ev.stopPropagation()}
       >
@@ -108,7 +111,7 @@ function LayerRow({ l, selected }: { l: LayerSpec; selected: boolean }) {
       </button>
       <IconButton
         icon={l.enabled ? EyeIcon : EyeSlashIcon}
-        label={l.enabled ? 'Gizle' : 'Göster'}
+        label={l.enabled ? t('Gizle') : t('Göster')}
         tip={false}
         size={15}
         className={l.enabled ? 'text-dim' : 'text-faint'}
@@ -121,15 +124,15 @@ function LayerRow({ l, selected }: { l: LayerSpec; selected: boolean }) {
       {renaming ? (
         <input
           autoFocus
-          defaultValue={l.name || e?.name || ''}
+          defaultValue={l.name || ename}
           spellCheck={false}
-          aria-label="Katman adı"
+          aria-label={t('Katman adı')}
           onClick={(ev) => ev.stopPropagation()}
           onFocus={(ev) => ev.target.select()}
           onBlur={(ev) => {
             const v = ev.target.value.trim()
             setRenaming(false)
-            if (v !== (l.name || e?.name || '')) editor.update(l.id, { name: v === e?.name ? '' : v })
+            if (v !== (l.name || ename)) editor.update(l.id, { name: v === ename ? '' : v })
           }}
           onKeyDown={(ev) => {
             if (ev.key === 'Enter') ev.currentTarget.blur()
@@ -150,7 +153,7 @@ function LayerRow({ l, selected }: { l: LayerSpec; selected: boolean }) {
           value={Math.round(l.opacity * 100)}
           min={0}
           max={100}
-          format={(v) => `%${v}`}
+          format={(v) => pct(v, 0)}
           onChange={(v) => editor.update(l.id, { opacity: v / 100 })}
         />
       </div>
@@ -159,7 +162,7 @@ function LayerRow({ l, selected }: { l: LayerSpec; selected: boolean }) {
         <DropdownMenu.Trigger asChild>
           <IconButton
             icon={DotsThreeIcon}
-            label="Katman işlemleri"
+            label={t('Katman işlemleri')}
             tip={false}
             className={menu || selected ? '' : 'opacity-0 group-hover:opacity-100'}
             onClick={(ev) => ev.stopPropagation()}
@@ -168,17 +171,17 @@ function LayerRow({ l, selected }: { l: LayerSpec; selected: boolean }) {
         <DropdownMenu.Portal>
           <DropdownMenu.Content align="end" sideOffset={4} className={menuContent} onCloseAutoFocus={(ev) => ev.preventDefault()}>
             <MenuItem icon={PencilSimpleIcon} onSelect={() => setRenaming(true)}>
-              Yeniden adlandır
+              {t('Yeniden adlandır')}
             </MenuItem>
             <MenuItem icon={CopyIcon} hint="Ctrl+D" onSelect={() => void editor.duplicateLayer(l.id)}>
-              Çoğalt
+              {t('Çoğalt')}
             </MenuItem>
             <MenuItem icon={l.enabled ? EyeSlashIcon : EyeIcon} onSelect={() => editor.update(l.id, { enabled: !l.enabled })}>
-              {l.enabled ? 'Gizle' : 'Göster'}
+              {l.enabled ? t('Gizle') : t('Göster')}
             </MenuItem>
             <MenuSeparator />
             <MenuItem icon={TrashIcon} hint="Del" onSelect={() => void editor.removeLayer(l.id)}>
-              Sil
+              {t('Sil')}
             </MenuItem>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
@@ -201,7 +204,7 @@ export function AddEffectMenu({ full = false }: { full?: boolean }) {
           }`}
         >
           <PlusIcon size={13} />
-          Efekt ekle
+          {t('Efekt ekle')}
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -212,7 +215,7 @@ export function AddEffectMenu({ full = false }: { full?: boolean }) {
               <DropdownMenu.Sub key={c.id}>
                 <DropdownMenu.SubTrigger className={`${menuItem} data-[state=open]:bg-hover`}>
                   <Icon size={15} weight="light" className="text-muted" />
-                  <span className="flex-1">{c.name}</span>
+                  <span className="flex-1">{tx(c.name)}</span>
                   <CaretDownIcon size={10} className="-rotate-90 text-faint" />
                 </DropdownMenu.SubTrigger>
                 <DropdownMenu.Portal>
@@ -221,7 +224,7 @@ export function AddEffectMenu({ full = false }: { full?: boolean }) {
                       .filter((e) => e.category === c.id)
                       .map((e) => (
                         <MenuItem key={e.type} onSelect={() => void editor.addLayer(e.type)}>
-                          {e.name}
+                          {tx(e.name)}
                         </MenuItem>
                       ))}
                   </DropdownMenu.SubContent>
@@ -251,25 +254,25 @@ export function LayerPanel() {
   return (
     <section className="@container flex min-h-0 min-w-0 flex-col overflow-hidden border-t border-line bg-panel">
       <header className="flex h-9 shrink-0 items-center gap-2 border-b border-line pl-3 pr-2">
-        <span className="label text-dim">Katmanlar</span>
+        <span className="label text-dim">{t('Katmanlar')}</span>
         <span className="num text-[10px] text-faint">
           {layers.length}/{MAX_LAYERS}
         </span>
-        <span className="truncate text-xs text-faint">· üstteki katman öne çizilir</span>
+        <span className="truncate text-xs text-faint">· {t('üstteki katman öne çizilir')}</span>
         <div className="flex-1" />
         <AddEffectMenu />
-        <IconButton icon={CopyIcon} label="Katmanı çoğalt (Ctrl+D)" disabled={!selected} onClick={() => selected && void editor.duplicateLayer(selected)} />
-        <IconButton icon={TrashIcon} label="Katmanı sil (Del)" disabled={!selected} onClick={() => selected && void editor.removeLayer(selected)} />
+        <IconButton icon={CopyIcon} label={t('Katmanı çoğalt (Ctrl+D)')} disabled={!selected} onClick={() => selected && void editor.duplicateLayer(selected)} />
+        <IconButton icon={TrashIcon} label={t('Katmanı sil (Del)')} disabled={!selected} onClick={() => selected && void editor.removeLayer(selected)} />
       </header>
       <div className={`grid h-6 shrink-0 ${COLS} items-center gap-2 border-b border-line pl-1.5 pr-2`}>
         <span />
         <span />
         <span />
-        <span className="label">Katman</span>
-        <span className="label">Tuşlar</span>
-        <span className={`label ${WIDE_ONLY}`}>Karışım</span>
-        <span className="label">Opaklık</span>
-        <span className="label">Renkler</span>
+        <span className="label">{t('Katman')}</span>
+        <span className="label">{t('Tuşlar')}</span>
+        <span className={`label ${WIDE_ONLY}`}>{t('Karışım')}</span>
+        <span className="label">{t('Opaklık')}</span>
+        <span className="label">{t('Renkler')}</span>
         <span />
       </div>
       <div
@@ -279,7 +282,7 @@ export function LayerPanel() {
         }}
       >
         {layers.length === 0 ? (
-          <div className="grid h-full place-items-center text-sm text-muted">Bu sahnede katman yok. “Efekt ekle” ile başla.</div>
+          <div className="grid h-full place-items-center text-sm text-muted">{t('Bu sahnede katman yok. “Efekt ekle” ile başla.')}</div>
         ) : (
           <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[vertical]} onDragEnd={onDragEnd}>
             <SortableContext items={display.map((l) => l.id)} strategy={verticalListSortingStrategy}>

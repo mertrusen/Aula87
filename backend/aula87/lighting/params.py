@@ -118,8 +118,9 @@ def colors(default: list[str], label: str = "Renkler", min_len: int = 1, max_len
     return Param("colors", label, "palette", list(default), min_len=min_len, max_len=max_len, hint=hint)
 
 
-def speed(default: float, max: float = 3.0, unit: str = "×", label: str = "Hız", hint: str = "") -> Param:
-    return Param("speed", label, "number", default, 0.0, max, 0.01, unit, hint=hint)
+def speed(default: float, max: float = 3.0, unit: str = "×", label: str = "Hız", hint: str = "",
+          lo: float = 0.0) -> Param:
+    return Param("speed", label, "number", default, lo, max, 0.01, unit, hint=hint)
 
 
 def angle(default: float = 0.0, label: str = "Yön") -> Param:
@@ -174,6 +175,7 @@ CATEGORIES: tuple[tuple[str, str], ...] = (
     ("doga", "Doğa"),
     ("parilti", "Parıltı"),
     ("tepki", "Tuşa tepki"),
+    ("ses", "Sese tepki"),
 )
 
 BLENDS: tuple[tuple[str, str], ...] = (

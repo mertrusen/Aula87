@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 
 from ..params import BLENDS, CATEGORIES, GROUP_NAMES, PALETTES
+from .audio import SoundPulse, Spectrum
 from .base import Ctx, Layer
 from .basic import GroupColors, Gradient, Radial, Solid
 from .motion import Beam, Curtain, Flow, Meteors, Rings, Scanner, Snake, Swirl, Wave
@@ -19,6 +20,7 @@ ALL: tuple[type[Layer], ...] = (
     Fire, Ocean, Aurora, Lava, Plasma, Clouds,
     Twinkle, Confetti, Fireflies,
     KeyGlow, Ripple, Cross, Spread, Sparks, Heatmap,
+    Spectrum, SoundPulse,
 )
 TYPES: dict[str, type[Layer]] = {cls.TYPE: cls for cls in ALL}
 assert len(TYPES) == len(ALL), "aynı TYPE iki kez"

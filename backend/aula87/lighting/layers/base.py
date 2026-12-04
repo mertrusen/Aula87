@@ -67,6 +67,7 @@ class Ctx:
         dy = self.y[:, None] - self.y[None, :]
         self.dist = np.sqrt(dx * dx + dy * dy).astype(np.float32)   # tuşlar arası mesafe [N,N]
         self.feed = feed      # canlı tuş olayları (lighting.feed.KeyFeed); yoksa önizleme için yazma taklidi
+        self.audio = None     # canlı ses (audio.AudioMeter); yoksa sese tepki efektleri önizleme "müziği" çalar
         self.t0 = 0.0         # motorun sahne saatinin başlangıcı (perf_counter): olay zamanını sahne saatine çevirir
         self._demo: tuple[np.ndarray, np.ndarray] | None = None
 
