@@ -74,5 +74,5 @@ AULA F87 klavye (resmi F87 Pro uygulamasıyla çalışıyor), 2.4 GHz dongle ile
 - [x] Akıcılık ayarı (2026-12-04, yerelde): Ayarlar > Işık akışı, 5 kademe, canlı kare/sn, renk, aralık, kayıp. Varsayılan değişmedi (Dengeli). 334 test.
 - [x] Kablolu bağlantı F87 Pro'da doğrulandı (2026-12-08): model sorusu, 87 tuş tuş tuş ışık, ~14.5 kare/sn (rapor ~67 ms).
 - [x] v1.1.0 yayınlandı (2026-12-08): "yerelde" yazan her şey (tuş atama, makrolar, klavyeye yazma, kendi deseni, akıcılık, Num Lock katmanı) bu sürümde. "Klavyeye yaz" varsayılan açık + eski ayarlar için bir kerelik çevirme, uygulama kapanınca atamalar klavyede kalır. 336 test.
-- [ ] Kablodan tuş atama / makro / ayar yazma: kablolu karşılıkları bilinmiyor (resmi uygulamayla kablolu USB kaydı gerekir). Şimdilik klavye bir kez dongle'la bağlanınca yazılıyor, klavyenin hafızasında olduğu için kabloda da çalışıyor.
+- [ ] Kablodan tuş atama / makro / ayar yazma: kablolu karşılıkları bilinmiyor (resmi uygulamayla kablolu USB kaydı gerekir). Şimdilik klavye bir kez dongle'la bağlanınca yazılıyor; klavyenin hafızasında durduğu için kabloda da çalışması beklenir (denenmedi).
 - [x] Katman artık "Num Lock açıkken": Win + End Num Lock'u açıp kapatır, açıkken sağ blok numpad ve amber yanar (kullanıcının isteği, 2026-12-04, yerelde). 321 test, öz-test 14/14.
