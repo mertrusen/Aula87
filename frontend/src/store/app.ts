@@ -6,14 +6,20 @@ import type {
   HardwareChanges,
   HardwareState,
   HwEffectSettings,
+  KeymapChanges,
+  KeymapState,
   LightingState,
   LinkState,
+  Macro,
+  MacroChanges,
+  MacrosState,
   Preset,
   SceneSpec,
   SettingsChanges,
   SettingsState,
   StreamState,
 } from '../bridge/types'
+import { tx } from '../i18n'
 import { toGeometry, type Geometry } from '../lib/geometry'
 import { editor } from './editor'
 
@@ -50,6 +56,10 @@ export type AppState = {
   hardware: HardwareState
   leftTab: LeftTab
   settings: SettingsState
+  keymap: KeymapState
+  macros: MacrosState
+  /** Makrolar sayfasında açık makro */
+  selectedMacro: string | null
 }
 
 const HISTORY = 120
@@ -67,6 +77,11 @@ let brightnessPending: number | null = null
 let toastTimer = 0
 let hwTimer = 0
 let hwPending: HardwareChanges | null = null
+// makro düzenleme: değişiklikler makro başına birleşir, kısa bir sessizlikten sonra kaydedilir
+let macroTimer = 0
+let macroSaving = 0
+const macroPending = new Map<string, MacroChanges>()
+const macroBusy = () => macroTimer !== 0 || macroSaving > 0 || macroPending.size > 0
 
 /** donanım efektinin değişikliğini arayüzde hemen göster (arka uç yarım saniye sonra klavyeye yazar) */
 function applyHardware(hw: HardwareState, c: HardwareChanges): HardwareState {
@@ -87,7 +102,10 @@ function applyHardware(hw: HardwareState, c: HardwareChanges): HardwareState {
 }
 
 export const actions = {
-  setPage: (page: Page) => useApp.setState({ page, picking: null }),
+  setPage(page: Page) {
+    if (macroBusy()) void actions.flushMacros() // yarım kalan makro düzenlemesi kaybolmasın
+    useApp.setState({ page, picking: null })
+  },
   setLeftTab: (leftTab: LeftTab) => useApp.setState({ leftTab }),
 
   /** klavyenin kendi efekti: seç ya da ayarla. Renk seçici sürüklenirken çok sık çağrılır: arka uca en fazla
@@ -122,6 +140,16 @@ export const actions = {
     void bridge.call('hardware.refresh')
   },
 
+  /** Kendi deseni: sahnenin şu anki görüntüsü tuş tuş klavyenin hafızasına (yazılım ışığı kapanır) */
+  async saveHardwareKeys() {
+    try {
+      const hardware = await bridge.call('hardware.saveKeys')
+      useApp.setState({ hardware })
+    } catch (e) {
+      actions.toast(e)
+    }
+  },
+
   /** uygulama ayarları: arayüzde hemen, reddedilirse geri alınır */
   async setSettings(changes: SettingsChanges) {
     const before = useApp.getState().settings
@@ -133,6 +161,94 @@ export const actions = {
       useApp.setState({ settings: await bridge.call('settings.get') })
     }
   },
+  /** tuş atamaları: arayüzde hemen, reddedilirse geri alınır */
+  async setKeymap(changes: KeymapChanges) {
+    const before = useApp.getState().keymap
+    useApp.setState({ keymap: { ...before, ...changes } })
+    try {
+      useApp.setState({ keymap: await bridge.call('keymap.set', { changes }) })
+    } catch (e) {
+      actions.toast(e)
+      useApp.setState({ keymap: await bridge.call('keymap.get') })
+    }
+  },
+  // ---- makrolar ----------------------------------------------------------------------------------------
+  selectMacro: (selectedMacro: string | null) => useApp.setState({ selectedMacro }),
+
+  /** makroyu düzenle: arayüzde hemen; arka uca 250 ms sessizlikten sonra birleşerek gider (yazarken her harfte değil) */
+  editMacro(id: string, changes: MacroChanges) {
+    useApp.setState((s) => ({
+      macros: { ...s.macros, macros: s.macros.macros.map((m) => (m.id === id ? { ...m, ...changes, id } : m)) },
+    }))
+    macroPending.set(id, { ...(macroPending.get(id) ?? {}), ...changes })
+    window.clearTimeout(macroTimer)
+    macroTimer = window.setTimeout(() => void actions.flushMacros(), 250)
+  },
+
+  /** bekleyen makro değişikliklerini hemen kaydet (oynatmadan önce, sayfadan çıkarken) */
+  async flushMacros() {
+    window.clearTimeout(macroTimer)
+    macroTimer = 0
+    const batch = [...macroPending.entries()]
+    macroPending.clear()
+    macroSaving++
+    try {
+      for (const [id, changes] of batch) {
+        try {
+          await bridge.call('macros.save', { macro: { ...changes, id } })
+        } catch (e) {
+          actions.toast(e)
+        }
+      }
+    } finally {
+      macroSaving--
+    }
+    if (batch.length && !macroBusy()) useApp.setState({ macros: await bridge.call('macros.get') })
+  },
+
+  async createMacro(init: MacroChanges): Promise<Macro | null> {
+    await actions.flushMacros()
+    try {
+      const m = await bridge.call('macros.save', { macro: init })
+      useApp.setState((s) => ({
+        macros: s.macros.macros.some((x) => x.id === m.id) ? s.macros : { ...s.macros, macros: [...s.macros.macros, m] },
+        selectedMacro: m.id,
+      }))
+      return m
+    } catch (e) {
+      actions.toast(e)
+      return null
+    }
+  },
+
+  async deleteMacro(id: string) {
+    macroPending.delete(id)
+    try {
+      const macros = await bridge.call('macros.delete', { id })
+      useApp.setState((s) => ({
+        macros,
+        selectedMacro: s.selectedMacro === id ? (macros.macros[0]?.id ?? null) : s.selectedMacro,
+      }))
+    } catch (e) {
+      actions.toast(e)
+    }
+  },
+
+  /** "Dene": bir tur oynatır (öndeki pencereye, yani sayfadaki deneme alanına yazar) */
+  async playMacro(id: string): Promise<boolean> {
+    await actions.flushMacros()
+    try {
+      return await bridge.call('macros.play', { id })
+    } catch (e) {
+      actions.toast(e)
+      return false
+    }
+  },
+
+  stopMacros() {
+    void bridge.call('macros.stop')
+  },
+
   setHover: (hoverKey: string | null, hoverColor: string | null = null) => useApp.setState({ hoverKey, hoverColor }),
   setHoverColor: (hoverColor: string | null) => useApp.setState({ hoverColor }),
 
@@ -172,7 +288,8 @@ export const actions = {
 
   /** kısa bilgi/hata notu (viewer'ın altında, birkaç saniye) */
   toast(msg: unknown) {
-    const text = msg instanceof Error ? msg.message : String(msg)
+    // arka uç hataları Türkçe gelir: sözlükte varsa çevrilir
+    const text = msg instanceof Error ? tx(msg.message) : String(msg)
     window.clearTimeout(toastTimer)
     useApp.setState({ toast: { id: Date.now(), text } })
     toastTimer = window.setTimeout(() => useApp.setState({ toast: null }), 4000)
@@ -203,8 +320,16 @@ export async function boot(): Promise<void> {
     hardware: snap.hardware,
     leftTab: 'scenes',
     settings: snap.settings,
+    keymap: snap.keymap,
+    macros: snap.macros,
+    selectedMacro: snap.macros.macros[0]?.id ?? null,
   })
   bridge.on('settings', (settings) => useApp.setState({ settings }))
+  bridge.on('keymap', (keymap) => useApp.setState({ keymap }))
+  // düzenleme sürerken arka uçtan dönen eski liste yazılanı geri almasın; oynayan makrolar her zaman güncellenir
+  bridge.on('macros', (macros) =>
+    useApp.setState((s) => ({ macros: macroBusy() ? { ...macros, macros: s.macros.macros } : macros })),
+  )
   if (!bridge.mock) void editor.load(snap.lighting.preset)
   // değiştirirken arka uçtan dönen ara durum seçiciyi geri çekmesin: yazma bitince son durum zaten gelir
   bridge.on('hardware', (hardware) => {

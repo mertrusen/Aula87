@@ -14,6 +14,11 @@ bırakılan efekt de budur).
   hatası sayılmaz (worker OSError'da bağlantıyı koparıp yeniden kurar; burada HardwareError'a çevrilir).
 - Kablolu bağlantıda bu blokların komutları bilinmiyor (wired.py): okunmaz, yazılmaz, değişiklik istenemez. Alıcıyla
   bağlanınca her şey eskisi gibi.
+- Kendi deseni (Self-define): tuş tuş renkler 0x02 ile (128 LED x RGB). Resmi uygulamanın sırası: ayar bloğu okunur,
+  efekt 21 ve [9] = 1 ile yazılır (0x04), sonra renkler (0x02). Okuma komutu bilinmiyor.
+- [9] Kendi deseni bayrağı: 1 kaldıkça klavye hangi efekt seçilirse seçilsin kendi desenini oynatıyor (klavyede
+  görüldü, 2026-12-04: efekt 8, [9] = 1 -> kendi deseni). İlk okunan blokta 0'dı. Her yazmada yalnız Kendi deseni
+  seçiliyken 1, yoksa 0 yazılır; bağlanınca takılı bulunursa kendiliğinden düzeltilir.
 """
 from __future__ import annotations
 
@@ -27,10 +32,12 @@ from ..debounce import Debounce
 from ..events import EventBus
 from . import protocol as P
 from .blocks import COLORS_LEN, SETTINGS_LEN, TRAILER, ColorBlock, SettingsBlock
-from .hw_effects import COLOR_MODE_CUSTOM, COLOR_MODE_RAINBOW, EFFECTS, LEVELS
+from .hw_effects import BY_CODE, COLOR_MODE_CUSTOM, COLOR_MODE_RAINBOW, EFFECTS, LEVELS, SELF_DEFINE
 
 log = logging.getLogger(__name__)
 
+KEYS_LEN = 128 * 3        # Self-define: LED başına RGB
+SELF_DEFINE_FLAG = 9      # ayar bloğunda Kendi deseni bayrağı: 1 iken her efekt kendi deseni olarak oynuyor
 WRITE_DELAY = 0.5
 RETRY_DELAY = 3.0
 WIRED_NOTE = ("Kablolu bağlantıda klavyenin kendi efekti değiştirilemiyor: bu ayarın kablolu komutu henüz bilinmiyor. "
@@ -46,12 +53,23 @@ def default_block() -> SettingsBlock:
     data = bytearray(SETTINGS_LEN)
     data[-2:] = TRAILER
     b = SettingsBlock(bytes(data))
-    b.effect = 1
-    for e in EFFECTS:
-        b.set_brightness(4, e)
-        b.set_speed(2, e)
-        b.set_color_mode(COLOR_MODE_RAINBOW if EFFECTS[e].random else COLOR_MODE_CUSTOM, e)
+    b.effect = EFFECTS[1].code
+    for e in EFFECTS.values():
+        b.set_brightness(4, e.code)
+        b.set_speed(2, e.code)
+        b.set_color_mode(COLOR_MODE_RAINBOW if e.random else COLOR_MODE_CUSTOM, e.code)
     return b
+
+
+def current_id(b: SettingsBlock) -> int | None:
+    """Bloktaki etkin efektin numarası (kod tanınmıyorsa None)."""
+    e = BY_CODE.get(b.effect)
+    return e.id if e else None
+
+
+def flag_stuck(b: SettingsBlock) -> bool:
+    """Kendi deseni bayrağı efektle uyuşmuyor mu (1 iken başka efekt seçili: klavye kendi desenini oynatır)."""
+    return bool(b.data[SELF_DEFINE_FLAG]) != (b.effect == EFFECTS[SELF_DEFINE].code)
 
 
 def _hex(rgb) -> str:
@@ -92,6 +110,8 @@ class HardwareEffects:
         self._want_effect: int | None = None
         self._want: dict[int, dict[str, int]] = {}      # efekt -> {brightness, speed, mode}
         self._colors_dirty = False
+        self._keys: bytes | None = None                  # yazılmayı bekleyen Self-define renkleri (LED sırasıyla)
+        self._fix_flag = False                           # klavyede Kendi deseni bayrağı takılı: düzeltilecek
         self._busy = False                               # yazma ya da okuma işi worker'da
         self._read_pending = False
         self.error: str | None = None
@@ -151,18 +171,22 @@ class HardwareEffects:
 
     @staticmethod
     def _apply(b: SettingsBlock, effect: int | None, want: dict[int, dict[str, int]]) -> None:
+        """effect ve want anahtarları efekt numarası; bloğa klavyenin koduyla yazılır."""
         if effect is not None:
-            b.effect = effect
+            b.effect = EFFECTS[effect].code
+        b.data[SELF_DEFINE_FLAG] = 1 if b.effect == EFFECTS[SELF_DEFINE].code else 0
         for e, f in want.items():
+            code = EFFECTS[e].code
             if "brightness" in f:
-                b.set_brightness(f["brightness"], e)
+                b.set_brightness(f["brightness"], code)
             if "speed" in f:
-                b.set_speed(f["speed"], e)
+                b.set_speed(f["speed"], code)
             if "mode" in f:
-                b.set_color_mode(f["mode"], e)
+                b.set_color_mode(f["mode"], code)
 
     def pending(self) -> bool:
-        return self._want_effect is not None or bool(self._want) or self._colors_dirty
+        return (self._want_effect is not None or bool(self._want) or self._colors_dirty or self._keys is not None
+                or self._fix_flag)
 
     def state(self) -> dict:
         with self._lock:
@@ -173,13 +197,13 @@ class HardwareEffects:
                         "brightness": e.brightness, "color": e.color, "colorful": e.random, "hidden": e.hidden,
                         "settings": None}
                 if b is not None:
-                    mode = b.color_mode(e.id)
+                    mode = b.color_mode(e.code)
                     slot = mode if mode < 7 else 0
-                    item["settings"] = {"brightness": b.brightness(e.id), "speed": b.speed(e.id),
+                    item["settings"] = {"brightness": b.brightness(e.code), "speed": b.speed(e.code),
                                         "colorful": mode == COLOR_MODE_RAINBOW,
                                         "color": _hex(self._colors.color(e.id, slot))}
                 effects.append(item)
-            return {"known": b is not None, "effect": b.effect if b is not None else None, "effects": effects,
+            return {"known": b is not None, "effect": current_id(b) if b is not None else None, "effects": effects,
                     "pending": self.pending() or self._busy, "error": self.error, "offline": not self.online,
                     "supported": self.supported, "note": None if self.supported else WIRED_NOTE}
 
@@ -196,13 +220,15 @@ class HardwareEffects:
                 raise ValueError(WIRED_NOTE)
             if self._block is None:
                 raise ValueError("klavyenin ayarları henüz okunmadı (klavye uyuyorsa bir tuşa bas)")
-            effect = self._view().effect
+            view = self._view()
+            effect = current_id(view)
             if "effect" in changes:
                 effect = int(changes["effect"])
                 if effect not in EFFECTS:
                     raise ValueError(f"böyle bir donanım efekti yok: {effect}")
-            e = EFFECTS.get(effect)
+            e = EFFECTS.get(effect) if effect is not None else None
             if e is None:
+                effect = view.effect                     # mesajda klavyedeki ham kod
                 raise ValueError(f"klavyedeki efekt ({effect}) tanınmıyor; önce listeden bir efekt seç")
             f: dict[str, int] = {}
             if "brightness" in changes:
@@ -224,6 +250,23 @@ class HardwareEffects:
                 self._want_effect = effect
             if f:
                 self._want.setdefault(effect, {}).update(f)
+            self.error = None
+        self._writer.poke()
+        self._emit()
+        return self.state()
+
+    def save_keys(self, rgb: bytes) -> dict:
+        """Tuş tuş renkleri (LED sırasıyla 128 x RGB) klavyenin hafızasına yazar ve Kendi deseni efektini seçer:
+        uygulama kapalıyken de klavye bu renklerle yanar."""
+        with self._lock:
+            if not self.supported:
+                raise ValueError(WIRED_NOTE)
+            if self._block is None:
+                raise ValueError("klavyenin ayarları henüz okunmadı (klavye uyuyorsa bir tuşa bas)")
+            if len(rgb) != KEYS_LEN:
+                raise ValueError(f"tuş renkleri {len(rgb)} byte, {KEYS_LEN} olmalı")
+            self._keys = bytes(rgb)
+            self._want_effect = SELF_DEFINE
             self.error = None
         self._writer.poke()
         self._emit()
@@ -302,6 +345,9 @@ class HardwareEffects:
                 return
             self._block = block
             self._backup_once(data)
+            if flag_stuck(block):
+                log.info("Kendi deseni bayrağı takılı (efekt kodu %d): düzeltiliyor", block.effect)
+                self._fix_flag = True
             again = self.pending()
         self._emit()
         if again:
@@ -313,36 +359,41 @@ class HardwareEffects:
                 return
             if not self.online:
                 self._apply(self._block, self._want_effect, self._want)
-                self._want_effect, self._want, self._colors_dirty = None, {}, False
+                self._want_effect, self._want, self._colors_dirty, self._keys = None, {}, False, None
+                self._fix_flag = False
                 emit = True
             elif self._busy or self._block is None or not self.supported:
                 return                           # iş bitince / okununca / alıcıyla bağlanınca yeniden denenir
             else:
                 emit = False
                 self._busy = True
-                job = (self._want_effect, self._want, self._colors.to_bytes() if self._colors_dirty else None)
-                self._want_effect, self._want, self._colors_dirty = None, {}, False
+                job = (self._want_effect, self._want, self._colors.to_bytes() if self._colors_dirty else None,
+                       self._keys)
+                self._want_effect, self._want, self._colors_dirty, self._keys = None, {}, False, None
+                self._fix_flag = False
         if emit:
             self._emit()
             return
         fut = self.worker.submit(lambda dev: self._write_job(dev, *job), priority=1)
         fut.add_done_callback(lambda f: self._write_done(f, *job))
 
-    def _write_job(self, dev, effect: int | None, want: dict, colors: bytes | None) -> bytes:
+    def _write_job(self, dev, effect: int | None, want: dict, colors: bytes | None, keys: bytes | None) -> bytes:
         try:
             data = dev.read_settings()
             b = SettingsBlock(data)
-            self._apply(b, effect, want)
+            self._apply(b, effect, want)             # [9] de burada: yalnız Kendi deseni seçiliyse 1
             new = b.to_bytes()
-            if new != data or colors is not None:
+            if new != data or colors is not None or keys is not None:
                 dev.write_block(P.CMD_SETTINGS_WRITE, new)
             if colors is not None:
                 dev.write_block(P.CMD_COLORS_WRITE, colors)
+            if keys is not None:
+                dev.write_block(P.CMD_KEYS_WRITE, keys)
             return new
         except OSError as e:
             raise HardwareError(str(e)) from None
 
-    def _write_done(self, fut, effect: int | None, want: dict, colors: bytes | None) -> None:
+    def _write_done(self, fut, effect: int | None, want: dict, colors: bytes | None, keys: bytes | None) -> None:
         with self._lock:
             self._busy = False
             self._read_pending = False         # yazma işi bloğu zaten yeniden okudu
@@ -359,6 +410,9 @@ class HardwareEffects:
                         cur.setdefault(k, v)
                 if colors is not None:
                     self._colors_dirty = True
+                if keys is not None and self._keys is None:
+                    self._keys = keys
+                self._fix_flag = self._block is not None and flag_stuck(self._block)
                 self.error = "Klavye cevap vermedi: uyuyorsa bir tuşa bas, uyanınca yazılır."
                 # uyuduğu biliniyorsa zamanlayıcıyla deneme (her deneme worker'ı ~1 sn bekletir): uyanınca
                 # device.link olayıyla yazılır
@@ -369,7 +423,7 @@ class HardwareEffects:
                     self._save_colors(colors)
                 self.error = None
                 retry = False
-                log.info("donanım efekti yazıldı: efekt %d", self._block.effect)
+                log.info("donanım efekti yazıldı: kod %d", self._block.effect)
             again = self.pending()
         self._emit()
         if retry:

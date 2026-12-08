@@ -18,7 +18,8 @@ export default defineConfig({
     strictPort: true,
     fs: { allow: ['..'] },
     // geliştirme köprüsü (python -m aula87 --serve): tarayıcıda gerçek Python motoru
-    proxy: { '/api': { target: 'http://127.0.0.1:8765', changeOrigin: true } },
+    // port tutuluysa iki tarafta da AULA87_DEV_PORT ile değişir
+    proxy: { '/api': { target: `http://127.0.0.1:${process.env.AULA87_DEV_PORT || 8765}`, changeOrigin: true } },
   },
   build: {
     outDir: fileURLToPath(new URL('../backend/aula87/resources/ui_dist', import.meta.url)),

@@ -2,9 +2,10 @@ import { Tooltip } from 'radix-ui'
 import { Rail } from './components/Rail'
 import { Toast } from './components/Toast'
 import { resolveLang, setLang } from './i18n'
+import { Keymap } from './pages/Keymap'
 import { Lighting } from './pages/Lighting'
+import { Macros } from './pages/Macros'
 import { Overview } from './pages/Overview'
-import { Placeholder } from './pages/Placeholder'
 import { Profiles } from './pages/Profiles'
 import { Settings } from './pages/Settings'
 import { useApp } from './store/app'
@@ -27,8 +28,10 @@ export function App() {
             <Profiles />
           ) : page === 'settings' ? (
             <Settings />
+          ) : page === 'keymap' ? (
+            <Keymap />
           ) : (
-            <Placeholder page={page} />
+            <Macros />
           )}
           {/* Aydınlatma sayfası bildirimi kendi önizlemesinin altında gösterir */}
           {page !== 'lighting' && <Toast className="absolute bottom-6" />}

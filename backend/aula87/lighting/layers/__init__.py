@@ -51,7 +51,7 @@ def catalog() -> dict:
         "effects": [cls.schema() for cls in ALL],
         "categories": [{"id": c, "name": n} for c, n in CATEGORIES],
         "palettes": [{"id": i, "name": n, "colors": list(c)} for i, n, c in PALETTES],
-        "blends": [{"id": b, "name": n} for b, n in BLENDS],
+        "blends": [{"id": b, "name": n, "hint": h} for b, n, h in BLENDS],
         "groups": [{"id": g, "name": n} for g, n in GROUP_NAMES.items()],
     }
 

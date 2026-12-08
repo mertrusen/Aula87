@@ -26,7 +26,8 @@ DICT = ROOT / "backend" / "aula87" / "resources" / "i18n" / "en.json"
 FRONTEND = ROOT / "frontend" / "src"
 BACKEND = ROOT / "backend" / "aula87"
 # arayüze hata olarak gidebilen metinlerin bulunduğu dosyalar
-ERROR_FILES = ("app.py", "lighting/library.py", "device/hardware.py")
+ERROR_FILES = ("app.py", "lighting/library.py", "device/hardware.py", "device/hwkeymap.py", "device/hwmacro.py",
+               "input/keymap.py", "input/macros.py")
 
 _JS_CALL = re.compile(r"""\b(?:t|tk)\(\s*(?:'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)")""")
 _PY_CALL = re.compile(r"""\b(?:_t|tr)\(\s*"((?:[^"\\\n]|\\.)*)"\s*[,)]""")
@@ -69,7 +70,7 @@ def catalog_strings() -> set[str]:
             out |= {p[k] for k in ("hint", "unit") if p.get(k)}
             out |= {o["label"] for o in p.get("options", [])}
     for key in ("categories", "palettes", "blends", "groups"):
-        out |= {x["name"] for x in cat[key]}
+        out |= {x["name"] for x in cat[key]} | {x["hint"] for x in cat[key] if x.get("hint")}
     for s in scenes.load():
         out |= {s["name"]} | ({s["hint"]} if s.get("hint") else set())
         out |= {layer["name"] for layer in s["layers"] if layer.get("name")}

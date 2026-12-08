@@ -10,7 +10,12 @@ import type {
   Catalog,
   DeviceState,
   HardwareState,
+  KeymapChanges,
+  KeymapState,
   LightingState,
+  Macro,
+  MacroChanges,
+  MacrosState,
   LinkState,
   Preset,
   RawLayout,
@@ -67,8 +72,21 @@ export function createMock(emit: Dispatch): Transport {
     autostartAvailable: false,
     profilesEnabled: true,
     profiles: [],
+    smoothness: 1,
     system: { language: navigator.language.startsWith('tr') ? 'tr' : 'en', legends: 'tr-q' },
   }
+  let keymap: KeymapState = {
+    enabled: true,
+    remap: {},
+    winLayer: {},
+    available: false,
+    active: false,
+    error: null,
+    onKeyboard: false,
+    keyboard: { keys: [], pending: false, error: null, supported: true, offline: true },
+    stats: { mapped: 0, blocked: 0, slow: 0, maxMs: 0 },
+  }
+  let macros: MacrosState = { macros: [], available: false, running: [], keyboard: {} }
   let renderer = new SceneRenderer(ctx, spec(lighting.preset))
   let t0 = performance.now()
   const device: DeviceState = { connected: true, awake: true, model: 'AULA F87 Pro', modelId: 0x0b, link: 'dongle' }
@@ -127,8 +145,38 @@ export function createMock(emit: Dispatch): Transport {
             catalog: EMPTY_CATALOG,
             hardware: NO_HARDWARE,
             settings,
+            keymap,
+            macros,
           } satisfies Snapshot
+        case 'keymap.get':
+          return keymap
+        case 'keymap.set':
+          keymap = { ...keymap, ...((p.changes ?? {}) as KeymapChanges) }
+          emit('keymap', keymap)
+          return keymap
+        case 'macros.get':
+          return macros
+        case 'macros.save': {
+          const c = (p.macro ?? {}) as MacroChanges
+          const old = macros.macros.find((m) => m.id === c.id)
+          let id = c.id ?? ''
+          if (!old) for (let i = 1; !id || macros.macros.some((m) => m.id === id); i++) id = `m${i}`
+          const m: Macro = { ...(old ?? { name: '', mode: 'once', repeat: 1, steps: [] }), ...c, id }
+          if (!m.name) m.name = `Makro ${macros.macros.length + 1}`
+          macros = { ...macros, macros: old ? macros.macros.map((x) => (x.id === id ? m : x)) : [...macros.macros, m] }
+          emit('macros', macros)
+          return m
+        }
+        case 'macros.delete':
+          macros = { ...macros, macros: macros.macros.filter((m) => m.id !== p.id) }
+          emit('macros', macros)
+          return macros
+        case 'macros.play':
+          throw new Error('önizlemede makro oynatılmaz')
+        case 'macros.stop':
+          return macros
         case 'hardware.get':
+        case 'hardware.saveKeys':
           return NO_HARDWARE
         case 'settings.get':
           return settings

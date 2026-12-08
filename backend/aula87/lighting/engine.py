@@ -37,6 +37,14 @@ MAX_FPS = 30          # az paketli karelerde üst sınır
 # kare başına paket bütçesi: tam klavye hizalı karede ~8-9 renk (resmi uygulamanın en uzun karesi de 11 paket).
 # 7 ms aralıkta ~12 kare/sn, kayıp artıp aralık büyüdükçe kare/sn düşer, renk sayısı aynı kalır.
 PACKET_BUDGET = 11
+# Ayarlar > Akıcılık: (paket aralığının alt sınırı sn, kare başına paket). Kare süresi = paket x aralık; tam klavye en
+# az 9 paket (paket başına 10 tuş), 12 pakette ~9 renk, 11'de ~6-7, 10'da ~3. Klavyede ölçüm (2026-12-04, dalga/ateş,
+# 15 sn, temiz hat): 8.5/12 9.2 kare/sn; 7.5/11 11.1; 6.5/11 12.5; 5.5/11 14.3; 5.5/10 15.6. Daha sık paket: aşağı yön
+# 4.5 ms'ye kadar temiz (loss_split %0-0.7, 4.0'da %2) ama yukarı yön (klavyenin cevapları, tuş basışları da o yoldan)
+# 4.5 ms'de %20 kaybediyor: alt sınır 5.5 ms (yukarı yön %0-3). Hat kötüyse 5.5 ms'de bile kayıp %9 görüldü; kayıp
+# olursa hat bekçisi aralığı kendisi açar (en çok 14 ms).
+SMOOTHNESS: tuple[tuple[float, int], ...] = ((0.0085, 12), (0.0075, 11), (0.0065, 11), (0.0055, 11), (0.0055, 10))
+SMOOTHNESS_DEFAULT = 1
 BLACK_CUTOFF = 3      # bu değerin altındaki kanallar sönük sayılır
 # bütün tuşlar bu kadar kare üst üste aynı renkteyse tek paketlik "tek renk" komutu (0x88 mod 0x20) kullanılır:
 # nefes gibi efektler 30 kare/sn akar, kayıptan etkilenmez. Ara sıra tek renge düşen sahnelerde (yıldızsız an)
@@ -86,6 +94,7 @@ class Engine:
         self._k: int | None = None
         self._slack = 0
         self.ctx = Ctx(layout, feed)
+        self.ctx.budget = budget              # bütçeye göre plan yapan katmanlar için (yıldızlar)
         self.leds = [k.led for k in layout.keys]
         self._report = ReportBuilder(self.leds)     # kablolu bağlantının karesi
         self._scene: Scene | None = None
@@ -100,6 +109,9 @@ class Engine:
         self.last_colors: np.ndarray | None = None
         self.last_frame_at = 0.0
         self.frame_seq = 0
+        # sahnenin üstüne işaret (ör. Num Lock açıkken katmandaki tuşlar): (tuş sıraları, renk, sahne kısılsın mı)
+        # | None. Tek atamayla değişir (kanca iş parçacığından), kilit gerekmez.
+        self.overlay: tuple[list[int], tuple[int, int, int], bool] | None = None
         # motoru iki thread çağırabilir: worker (akış) ve arayüz (klavye yokken önizleme)
         self._lock = threading.Lock()
         if hasattr(worker, "source"):
@@ -149,6 +161,17 @@ class Engine:
         with self._lock:
             return fn()
 
+    def set_budget(self, budget: int) -> None:
+        """Kare başına paket (Ayarlar > Akıcılık): azaldıkça kare kısalır, karede daha az renk sığar."""
+        budget = max(1, int(budget))
+        with self._lock:
+            self.budget = budget
+            self.ctx.budget = budget
+            self._k = None
+            self._slack = 0
+        if hasattr(self.worker, "reset_pacing"):
+            self.worker.reset_pacing()
+
     def set_brightness(self, brightness: float) -> None:
         """Sahneyi aynı katmanlarla yeni parlaklıkla değiştirir: animasyon kesilmez, baştan başlamaz."""
         scene = self._scene
@@ -174,7 +197,21 @@ class Engine:
     # ---- kare ------------------------------------------------------------------------------------
     def render(self, t: float, scene: Scene) -> np.ndarray:
         """Bir kare: uint8 [N,3] (renk sınırlamadan önce)."""
-        return compose(self.ctx, scene, t)
+        return self._with_overlay(compose(self.ctx, scene, t))
+
+    def _with_overlay(self, u8: np.ndarray) -> np.ndarray:
+        ov = self.overlay
+        if ov is None:
+            return u8
+        idx, rgb, dim = ov
+        if dim:
+            out = (u8.astype(np.uint16) // 5).astype(np.uint8)     # sahne kısılır, işaretli tuşlar öne çıkar
+            out[out.max(axis=1) < BLACK_CUTOFF] = 0
+        else:
+            out = u8.copy()
+        if idx:
+            out[idx] = rgb
+        return out
 
     def frame(self, t: float, scene: Scene) -> tuple[list[list[int]], np.ndarray]:
         u8 = self.render(t, scene)
@@ -204,10 +241,24 @@ class Engine:
             pkts = P.aligned_packets(groups, min_packets=budget if self._prime and groups else 0)
             if groups:
                 self._prime = False
-        if need < budget:
+        # renk sayısını geri açma: boşluk kaldıysa ya da kare sınırlanmadan da sığıyorsa. İkincisi olmadan bir kez
+        # taşan tam bütçeli sahne (yıldızlar) sığdığı halde kalıcı olarak sınırlı kalıyordu (2026-12-04). Sığan sahnede
+        # doğrudan tavana açılır: o anki renk sayısına açınca bir sonraki yeni renk yine sınırlıyordu (Akıcılık değişimi
+        # sonrası yıldızlarda karelerin %67'si). Sınırlanmadan bütçeyi tam dolduran kare de sığan karedir (eskiden sayacı
+        # sıfırlıyordu). Sığmayan kare gelirse yukarıdaki döngü hemen geri kısar.
+        grow, fits = k + 1, False
+        if k < cap:
+            if q is u8:
+                fits = need <= budget
+            else:
+                exact = P.frame_groups({self.leds[i]: tuple(int(c) for c in u8[i]) for i in range(len(u8))})
+                fits = len(exact) <= cap and P.aligned_cost(exact) <= budget
+            if fits:
+                grow = cap
+        if need < budget or fits:
             self._slack += 1
             if self._slack >= 24 and k < cap:
-                k += 1
+                k = min(cap, grow)
                 self._slack = 0
         else:
             self._slack = 0
@@ -242,10 +293,26 @@ class Engine:
             self.bus.emit("engine.stats", dict(self.stats, spacing_ms=round(self.spacing * 1000, 2)))
         return pkts
 
+    def snapshot(self) -> np.ndarray | None:
+        """Sahnenin şu anki görüntüsü (uint8 [N,3], tuş sırası): tam parlaklıkta, renk sınırı ve işaret olmadan.
+        Klavyenin hafızasına kaydetmek için (parlaklığı orada klavye ayarlar)."""
+        scene = self._scene
+        if scene is None:
+            return None
+        with self._lock:
+            return compose(self.ctx, dataclasses.replace(scene, brightness=1.0), time.perf_counter() - self._t0)
+
+    def led_bytes(self, u8: np.ndarray) -> bytes:
+        """Tuş sırasındaki kareyi LED sırasına çevirir: 128 LED x RGB, tuşu olmayan LED siyah."""
+        out = bytearray(128 * 3)
+        for i, led in enumerate(self.leds):
+            out[led * 3:led * 3 + 3] = bytes(int(c) for c in u8[i])
+        return bytes(out)
+
     def preview(self, now: float) -> np.ndarray | None:
         """Akış yokken (alıcı takılı değil) arayüz için kare: aynı sahne, renk sınırlaması yok."""
         scene = self._scene
         if scene is None:
             return None
         with self._lock:
-            return compose(self.ctx, scene, now - self._t0)
+            return self._with_overlay(compose(self.ctx, scene, now - self._t0))

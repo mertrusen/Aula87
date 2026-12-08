@@ -1,8 +1,8 @@
 """Kalıcı ayar blokları. Resmi uygulamanın trafiğinden çözüldü (PROTOCOL.md).
 
 Ayar bloğu (128 byte, 0x44 ile okunur, 0x04 ile yazılır):
-  [10]          aktif donanım efekti (hw_effects.py'deki id)
-  [56 + 2e]     efekt e'nin parlaklığı 0-4
+  [10]          aktif donanım efektinin kodu (hw_effects.py'deki code: 1-18 numarayla aynı, Self-define 21, OFF 0)
+  [56 + 2e]     kodu e olan efektin parlaklığı 0-4
   [57 + 2e]     yüksek nibble hız 0-4, düşük nibble renk modu (0 = seçilen renk, 7 = renkli)
   [126..127]    5A A5
 Renk bloğu (512 byte, 0x09 ile yazılır; okuma komutu bilinmiyor):

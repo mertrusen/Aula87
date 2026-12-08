@@ -4,6 +4,10 @@
   {"id": "wave", "name": "Dalga", "hint": "Maviden turuncuya akan dalga", "layers": [
    {"id": "l1", "type": "wave", "params": {"colors": ["#0072B2", "#E69F00"], "size": 0.7, "speed": 0.8}}
   ]},
+  {"id": "equalizer", "name": "Ekolayzır", "hint": "Çalan müziğin spektrumu, bastan tize", "layers": [
+   {"id": "l1", "type": "solid", "params": {"color": "#060A16"}},
+   {"id": "l2", "type": "spectrum", "params": {"colors": ["#0072B2", "#56B4E9", "#F0E442", "#E69F00"], "gain": 1.0, "fall": 0.45, "peaks": true, "mirror": false}}
+  ]},
   {"id": "flow", "name": "Renk akışı", "hint": "Maviden sarıya, oradan pembeye akan renkler", "layers": [
    {"id": "l1", "type": "flow", "params": {"size": 1.2, "speed": 0.8}}
   ]},
@@ -18,15 +22,11 @@
   ]},
   {"id": "twinkle", "name": "Yıldızlar", "hint": "Lacivert zeminde rastgele parıltı", "layers": [
    {"id": "l1", "type": "solid", "params": {"color": "#0A1A33"}},
-   {"id": "l2", "type": "twinkle", "params": {"colors": ["#FFFFFF", "#56B4E9", "#F0E442"], "density": 0.15, "fade": 1.4}}
+   {"id": "l2", "type": "twinkle", "params": {"colors": ["#FFFFFF", "#56B4E9", "#F0E442"], "count": 15, "fade": 1.4}}
   ]},
   {"id": "breathing", "name": "Nefes", "hint": "Gök mavisi, yavaş nefes", "layers": [
    {"id": "l1", "type": "solid", "params": {"color": "#101010"}},
    {"id": "l2", "type": "breathing", "params": {"colors": ["#56B4E9"], "period": 3.0, "min": 0.05}}
-  ]},
-  {"id": "equalizer", "name": "Ekolayzır", "hint": "Çalan müziğin spektrumu, bastan tize", "layers": [
-   {"id": "l1", "type": "solid", "params": {"color": "#060A16"}},
-   {"id": "l2", "type": "spectrum", "params": {"colors": ["#0072B2", "#56B4E9", "#F0E442", "#E69F00"], "gain": 1.0, "fall": 0.45, "peaks": true, "mirror": false}}
   ]},
   {"id": "soundpulse", "name": "Ses nabzı", "hint": "Müzikle parlar, bas vuruşunda halka yayılır", "layers": [
    {"id": "l1", "type": "solid", "params": {"color": "#05070D"}},

@@ -157,8 +157,8 @@ class Device:
             raise IOError("ayar bloğu okunamadı")
         return P.assemble(parts, total)
 
-    def write_block(self, cmd: int, data: bytes, retries: int = 1) -> None:
-        for p in P.block_packets(cmd, data):
+    def write_block(self, cmd: int, data: bytes, retries: int = 1, mode: int = 0) -> None:
+        for p in P.block_packets(cmd, data, mode):
             for attempt in range(retries + 1):
                 self.write(p)
                 if self.wait_for(cmd, p[3]):

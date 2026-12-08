@@ -31,6 +31,7 @@ class Api:
             "hardware.get": lambda p: app.hardware.state(),
             "hardware.set": lambda p: app.set_hardware(dict(p.get("changes") or {})),
             "hardware.refresh": lambda p: app.hardware.refresh(),
+            "hardware.saveKeys": lambda p: app.save_hardware_keys(),
             "effects.catalog": lambda p: app.catalog(),
             "effects.preview": lambda p: app.preview_effect(p),
             "effects.posters": lambda p: app.effect_posters(),
@@ -47,6 +48,13 @@ class Api:
             "settings.get": lambda p: app.settings_state(),
             "settings.set": lambda p: app.set_settings(dict(p.get("changes") or {})),
             "system.programs": lambda p: app.programs(),
+            "keymap.get": lambda p: app.keymap_state(),
+            "keymap.set": lambda p: app.set_keymap(dict(p.get("changes") or {})),
+            "macros.get": lambda p: app.macros_state(),
+            "macros.save": lambda p: app.save_macro(dict(p.get("macro") or {})),
+            "macros.delete": lambda p: app.delete_macro(str(p["id"])),
+            "macros.play": lambda p: app.play_macro(str(p["id"])),
+            "macros.stop": lambda p: app.stop_macros(),
             "ui.ready": self._ready,
         }
 

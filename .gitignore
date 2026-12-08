@@ -23,3 +23,6 @@ build/
 # Yerel
 .claude/settings.local.json
 *.log
+
+# TypeScript artımlı derleme önbelleği
+*.tsbuildinfo

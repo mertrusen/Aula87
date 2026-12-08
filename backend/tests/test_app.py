@@ -65,6 +65,24 @@ def test_scene_switch_and_disable(tmp_path):
     assert app.engine.active and app.settings.lighting_enabled
 
 
+def test_save_scene_as_self_define(tmp_path):
+    """Kendi deseni: sahnenin görüntüsü LED sırasıyla klavyeye, yazılım ışığı kapanır ki klavyede görünsün."""
+    app = make_app(tmp_path)
+    app.start()
+    app.set_scene("warm")
+    seen = []
+    app.hardware.save_keys = lambda keys: seen.append(keys) or {"effect": 19}
+    app.save_hardware_keys()
+    keys = seen[0]
+    assert len(keys) == 384 and not app.settings.lighting_enabled
+    assert app.engine.snapshot() is None                          # ışık kapandı
+    assert all(any(keys[led * 3:led * 3 + 3]) for led in app.engine.leds)   # sıcak sahne: bütün tuşlar yanıyor
+    unused = set(range(128)) - set(app.engine.leds)
+    assert all(keys[i * 3:i * 3 + 3] == b"\x00\x00\x00" for i in unused)
+    app.save_hardware_keys()                                      # ışık kapalıyken: seçili sahnenin küçük resmi
+    assert len(seen[1]) == 384 and any(seen[1])
+
+
 def test_frame_is_preview_without_stream_and_live_with_it(tmp_path):
     app = make_app(tmp_path)
     app.start()
@@ -285,6 +303,25 @@ def test_settings_validate_and_emit(tmp_path):
     assert sysinfo["language"] in ("tr", "en") and sysinfo["legends"] in ("us", "tr-q", "tr-f")
     app.save_now()
     assert SettingsStore(tmp_path / "settings.json").load().legends == "tr-q"
+
+
+def test_smoothness_sets_budget_and_packet_floor(tmp_path):
+    from aula87.lighting.engine import SMOOTHNESS, SMOOTHNESS_DEFAULT
+    app = make_app(tmp_path)
+    api = Api(app)
+    assert app.settings.smoothness == SMOOTHNESS_DEFAULT
+    assert app.engine.packet_budget == SMOOTHNESS[SMOOTHNESS_DEFAULT][1]
+    floors = []
+    app.worker.set_floor = floors.append
+    res = api.call("settings.set", {"changes": {"smoothness": 4}})
+    assert res["ok"] and res["result"]["smoothness"] == 4
+    assert app.engine.packet_budget == SMOOTHNESS[4][1] and floors == [SMOOTHNESS[4][0]]
+    for bad in (-1, 5, "x"):
+        assert not api.call("settings.set", {"changes": {"smoothness": bad}})["ok"]
+    assert app.settings.smoothness == 4
+    app.save_now()
+    again = App(worker=FakeWorker(), store=SettingsStore(tmp_path / "settings.json"), keyboard=False)
+    assert again.engine.packet_budget == SMOOTHNESS[4][1]       # açılışta uygulanır
 
 
 def test_profiles_are_cleaned(tmp_path):

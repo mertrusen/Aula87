@@ -49,8 +49,7 @@ def clean_layer(layer: dict, lid: str | None = None) -> dict | None:
     if cls is None:
         return None
     params = layer.get("params")
-    if not isinstance(params, dict):
-        params = {}
+    params = cls.migrate(params) if isinstance(params, dict) else {}
     try:
         opacity = min(1.0, max(0.0, float(layer.get("opacity", 1.0))))
     except (TypeError, ValueError):

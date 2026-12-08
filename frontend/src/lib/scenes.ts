@@ -198,8 +198,12 @@ function makeLayer(ctx: Ctx, spec: LayerSpec): LayerFn {
     }
     case 'twinkle': {
       const colors = list(P.colors, ['#FFFFFF']).map(hexf)
-      const density = num(P.density, 1)
-      const fade = Math.max(0.05, num(P.fade, 0.9))
+      const fade = Math.max(0.05, num(P.fade, 1.4))
+      // yıldız sayısı -> boştaki tuşun saniyede yanma olasılığı (yanık oranı f = d / (1 + d), d = olasılık × süre)
+      let lit = 0
+      for (let i = 0; i < n; i++) lit += mask[i] > 0 ? 1 : 0
+      const f = Math.min(0.95, num(P.count, 15) / Math.max(1, lit))
+      const rate = f / (1 - f) / fade
       const start = new Float64Array(n).fill(-1e9)
       const col = new Uint8Array(n)
       let last: number | null = null
@@ -207,7 +211,7 @@ function makeLayer(ctx: Ctx, spec: LayerSpec): LayerFn {
         const dt = last === null ? 0 : Math.max(0, t - last)
         last = t
         for (let i = 0; i < n; i++) {
-          if (t - start[i] > fade && mask[i] && Math.random() < 0.05 * density * dt) {
+          if (t - start[i] > fade && mask[i] && Math.random() < rate * dt) {
             start[i] = t
             col[i] = Math.floor(Math.random() * colors.length)
           }

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import queue
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,7 +24,8 @@ from .api import Api, UiPusher
 
 log = logging.getLogger(__name__)
 
-PORT = 8765
+# port tutuluysa (ör. Windows'ta HTTP.sys ayırmış): AULA87_DEV_PORT ile değişir, Vite de aynısını okur
+PORT = int(os.environ.get("AULA87_DEV_PORT") or 8765)
 KEEPALIVE = 15.0        # SSE: bu kadar sessizlikte yorum satırı (kopan bağlantı fark edilsin)
 
 
@@ -144,7 +146,9 @@ def serve(device: bool, port: int = PORT) -> int:
         if not instance.acquire():
             print("Aula87 açık, klavyeyi o kullanıyor. Önce kapat: python -m aula87 --quit", file=sys.stderr)
             return 1
-    app = App(worker=None if device else NullWorker(), store=SettingsStore(config_dir() / "dev" / "settings.json"))
+    # klavyesiz köprüde tuş ataması kancası yok: gerçek uygulama da açık olabilir, yazılan tuşlara dokunmasın
+    app = App(worker=None if device else NullWorker(), store=SettingsStore(config_dir() / "dev" / "settings.json"),
+              hooks=device)
     try:
         server = DevServer(app, port)
     except OSError as e:

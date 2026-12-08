@@ -1,6 +1,6 @@
 """Donanım efektini geçici olarak değiştirip sabit mavi kare testi yapar, sonunda eski ayarları geri yükler.
 
-python tools/mode_test.py <efekt_id> [saniye]     (19 = Self-define, 20 = OFF)
+python tools/mode_test.py <efekt_id> [saniye]     (19 = Self-define, 20 = OFF; klavyeye kodu yazılır: 21, 0)
 """
 import sys
 import time
@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 from aula87.device import protocol as P  # noqa: E402
 from aula87.device.blocks import SettingsBlock  # noqa: E402
-from aula87.device.hw_effects import name  # noqa: E402
+from aula87.device.hw_effects import EFFECTS, code_name, name  # noqa: E402
 from aula87.device.transport import Device  # noqa: E402
 from aula87.layout import Layout  # noqa: E402
 
@@ -24,9 +24,9 @@ with Device() as d:
     backup = ROOT / "data" / f"settings_backup_{time.strftime('%Y%m%d_%H%M%S')}.bin"
     backup.write_bytes(original)
     s = SettingsBlock(original)
-    print(f"şu anki efekt: {s.effect} {name(s.effect)}  (yedek: {backup.name})", flush=True)
+    print(f"şu anki efekt: kod {s.effect} {code_name(s.effect)}  (yedek: {backup.name})", flush=True)
     try:
-        s.effect = effect
+        s.effect = EFFECTS[effect].code
         d.write_block(P.CMD_SETTINGS_WRITE, s.to_bytes())
         print(f"efekt {effect} {name(effect)} yazıldı; 3 sn kendi hali görünüyor", flush=True)
         time.sleep(3)
@@ -44,4 +44,4 @@ with Device() as d:
             time.sleep(3)
     finally:
         d.write_block(P.CMD_SETTINGS_WRITE, original)
-        print(f"eski ayarlar geri yüklendi (efekt {original[10]} {name(original[10])})", flush=True)
+        print(f"eski ayarlar geri yüklendi (kod {original[10]} {code_name(original[10])})", flush=True)

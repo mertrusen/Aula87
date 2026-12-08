@@ -178,13 +178,15 @@ CATEGORIES: tuple[tuple[str, str], ...] = (
     ("ses", "Sese tepki"),
 )
 
-BLENDS: tuple[tuple[str, str], ...] = (
-    ("normal", "Normal"),
-    ("add", "Toplama"),
-    ("max", "En açık"),
-    ("multiply", "Çarpma"),
+# Katmanın alttakiyle nasıl birleştiği: (id, kısa ad, tek cümlelik açıklama). Adlar eskiden "Normal / Toplama /
+# En açık / Çarpma" idi; kullanıcı ne yaptıklarını anlamadı, şimdi ne yaptığını söyleyen kısa adlar + açıklama.
+BLENDS: tuple[tuple[str, str, str], ...] = (
+    ("normal", "Üstüne", "Bu katman alttakinin üstüne çizilir; ışık olmayan tuşlarda alttaki görünür."),
+    ("add", "Ekle", "Işıklar toplanır: alttaki korunur, üstüne bu katmanın ışığı eklenir."),
+    ("max", "Parlak", "Her tuşta iki katmandan hangisi parlaksa o görünür."),
+    ("multiply", "Karart", "Alttakini bu katmanın rengiyle karartır: beyaz dokunmaz, siyah söndürür."),
 )
-BLEND_IDS = tuple(b for b, _ in BLENDS)
+BLEND_IDS = tuple(b[0] for b in BLENDS)
 
 GROUP_NAMES = {
     "all": "Tümü", "letters": "Harfler", "numbers": "Rakamlar", "frow": "F sırası", "nav": "Gezinme",

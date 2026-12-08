@@ -83,13 +83,74 @@ export type SettingsState = {
   autostartAvailable: boolean
   profilesEnabled: boolean
   profiles: Profile[]
+  /** Akıcılık 0-4 (aula87/lighting/engine.py SMOOTHNESS): kare başına paket ve paket aralığının alt sınırı */
+  smoothness: number
   /** "Otomatik" seçeneğinin karşılığı: Windows'un dili ve klavye düzeni */
   system: { language: 'tr' | 'en'; legends: 'us' | 'tr-q' | 'tr-f' }
 }
 
 export type SettingsChanges = Partial<
-  Pick<SettingsState, 'language' | 'legends' | 'closeToTray' | 'startWithWindows' | 'profilesEnabled' | 'profiles'>
+  Pick<SettingsState, 'language' | 'legends' | 'closeToTray' | 'startWithWindows' | 'profilesEnabled' | 'profiles' | 'smoothness'>
 >
+
+// ---- tuş atamaları (aula87/input/keymap.py, hook.py) -----------------------------------------------------
+
+/** tuş kimliği -> hedef tuş kimliği ("" = tuş kapalı). Kimlikler DOM `code` adları (KeyA, Numpad7, F13...). */
+export type KeyMapping = Record<string, string>
+
+export type KeymapState = {
+  enabled: boolean
+  /** her zaman geçerli tek tuş atamaları */
+  remap: KeyMapping
+  /** Win basılıyken geçerli atamalar */
+  winLayer: KeyMapping
+  /** bu çalışmada kanca kurulabilir mi (klavyesiz önizlemede hayır) */
+  available: boolean
+  /** kanca şu an açık ve atamalar çalışıyor */
+  active: boolean
+  error: string | null
+  /** "Klavyeye yaz": tek tuş atamalarının yazılabilenleri klavyenin hafızasına (device/hwkeymap.py) */
+  onKeyboard: boolean
+  keyboard: {
+    /** klavyede olan (ya da yazılacak) atamaların kaynak tuşları; gerisi yazılımda */
+    keys: string[]
+    pending: boolean
+    error: string | null
+    /** kablolu bağlantıda yazılamaz */
+    supported: boolean
+    offline: boolean
+  }
+  stats: { mapped: number; blocked: number; slow: number; maxMs: number }
+}
+
+export type KeymapChanges = Partial<Pick<KeymapState, 'enabled' | 'remap' | 'winLayer' | 'onKeyboard'>>
+
+// ---- makrolar (aula87/input/macros.py) -------------------------------------------------------------------
+
+/** tap: bas-bırak; down/up: kısayollar için ayrı bas / bırak; wait: ms bekle; text: harf harf yaz */
+export type MacroStep =
+  | { t: 'tap' | 'down' | 'up'; key: string }
+  | { t: 'wait'; ms: number }
+  | { t: 'text'; text: string }
+
+/** once: bir kez (repeat kez); hold: basılı tuttukça tekrar; toggle: bas başlasın, bir daha bas dursun */
+export type MacroMode = 'once' | 'hold' | 'toggle'
+
+export type Macro = { id: string; name: string; mode: MacroMode; repeat: number; steps: MacroStep[] }
+
+export type MacrosState = {
+  macros: Macro[]
+  /** bu çalışmada oynatılabilir mi (klavyesiz önizlemede hayır) */
+  available: boolean
+  /** şu an oynayan makroların kimlikleri */
+  running: string[]
+  /** makro id -> on: klavyenin hafızasında (Klavyeye yaz açık, bir tuşa atanmış); why: klavyeye neden yazılamaz
+   *  (null = yazılabilir; arka uç metni, tx ile çevrilir) */
+  keyboard: Record<string, { on: boolean; why: string | null }>
+}
+
+/** kaydet: id yoksa yeni makro; verilmeyen alanlar olduğu gibi kalır */
+export type MacroChanges = Partial<Omit<Macro, 'id'>> & { id?: string }
 
 // ---- klavyenin kendi efekti (aula87/device/hardware.py) ------------------------------------------------
 
@@ -174,7 +235,7 @@ export type Catalog = {
   effects: EffectSchema[]
   categories: Named[]
   palettes: (Named & { colors: string[] })[]
-  blends: Named[]
+  blends: (Named & { hint?: string })[]
   groups: Named[]
 }
 
@@ -219,6 +280,8 @@ export type Snapshot = {
   catalog: Catalog
   hardware: HardwareState
   settings: SettingsState
+  keymap: KeymapState
+  macros: MacrosState
 }
 
 /** colors: tuş sırasıyla (layout.keys) RRGGBB'ler art arda; null = yazılım ışığı yok (donanım efekti).
@@ -235,6 +298,8 @@ export type Events = {
   scenes: Preset[]
   hardware: HardwareState
   settings: SettingsState
+  keymap: KeymapState
+  macros: MacrosState
 }
 
 export type Methods = {
@@ -246,6 +311,7 @@ export type Methods = {
   'hardware.get': [void, HardwareState]
   'hardware.set': [{ changes: HardwareChanges }, HardwareState]
   'hardware.refresh': [void, null]
+  'hardware.saveKeys': [void, HardwareState]
   'effects.catalog': [void, Catalog]
   'effects.preview': [{ type: string; params?: Record<string, ParamValue>; seconds?: number; fps?: number; base?: string }, Preview]
   'effects.posters': [void, Record<string, string>]
@@ -262,5 +328,13 @@ export type Methods = {
   'settings.get': [void, SettingsState]
   'settings.set': [{ changes: SettingsChanges }, SettingsState]
   'system.programs': [void, string[]]
+  'keymap.get': [void, KeymapState]
+  'keymap.set': [{ changes: KeymapChanges }, KeymapState]
+  'macros.get': [void, MacrosState]
+  'macros.save': [{ macro: MacroChanges }, Macro]
+  'macros.delete': [{ id: string }, MacrosState]
+  /** arayüzdeki "Dene": bir tur oynatır; false: zaten oynuyor */
+  'macros.play': [{ id: string }, boolean]
+  'macros.stop': [void, MacrosState]
   'ui.ready': [void, null]
 }

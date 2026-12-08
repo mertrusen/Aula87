@@ -18,6 +18,7 @@ CMD_HANDSHAKE = 0x07    # resmi uygulamanın ilk komutu
 CMD_SETTINGS_WRITE = 0x04
 CMD_SETTINGS_READ = 0x44
 CMD_COLORS_WRITE = 0x09
+CMD_KEYS_WRITE = 0x02   # Self-define tuş renkleri: 128 LED x RGB, LED sırasıyla (kalıcı)
 CMD_STATUS = 0x0A       # klavyeden kendiliğinden gelen durum paketi
 CMD_LIVE = 0x88         # canlı ışık (kalıcı değil)
 
@@ -50,10 +51,13 @@ def query(cmd: int) -> list[int]:
     return packet(cmd)
 
 
-def block_packets(cmd: int, data: bytes) -> list[list[int]]:
-    """Çok paketli blok yazma (0x04 ayar, 0x09 renk). Her paketin uzunluk byte'ı kendi veri uzunluğu."""
+def block_packets(cmd: int, data: bytes, mode: int = 0) -> list[list[int]]:
+    """Çok paketli blok yazma (0x04 ayar, 0x09 renk, 0x01 tuş haritası, 0x03 makro, 0x02 tuş renkleri). Her paketin
+    uzunluk byte'ı kendi veri uzunluğu; üst yarısı `mode` (tuş haritasında katman: 0 Default, 1 FN1, 2 FN2)."""
+    if not 0 <= mode <= 0x0F:
+        raise ValueError(f"geçersiz mod: {mode}")
     chunks = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)]
-    return [packet(cmd, ch, total=len(chunks), index=i) for i, ch in enumerate(chunks)]
+    return [packet(cmd, ch, length=mode << 4 | len(ch), total=len(chunks), index=i) for i, ch in enumerate(chunks)]
 
 
 def solid_packet(rgb: RGB) -> list[int]:

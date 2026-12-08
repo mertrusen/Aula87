@@ -68,6 +68,7 @@ class Ctx:
         self.dist = np.sqrt(dx * dx + dy * dy).astype(np.float32)   # tuşlar arası mesafe [N,N]
         self.feed = feed      # canlı tuş olayları (lighting.feed.KeyFeed); yoksa önizleme için yazma taklidi
         self.audio = None     # canlı ses (audio.AudioMeter); yoksa sese tepki efektleri önizleme "müziği" çalar
+        self.budget: int | None = None    # motorun kare başına paket bütçesi (None: varsayılan)
         self.t0 = 0.0         # motorun sahne saatinin başlangıcı (perf_counter): olay zamanını sahne saatine çevirir
         self._demo: tuple[np.ndarray, np.ndarray] | None = None
 
@@ -139,6 +140,7 @@ class Layer:
             raise TypeError(f"{type(self).__name__}: en fazla {len(self.PARAMS)} konumsal argüman")
         for prm, value in zip(self.PARAMS, args):
             params[prm.key] = value
+        params = self.migrate(params)
         self.keys = keys
         self.opacity = _unit(opacity, 1.0)
         self.blend = blend if blend in BLEND_IDS else "normal"
@@ -158,6 +160,12 @@ class Layer:
     def schema(cls) -> dict:
         return {"type": cls.TYPE, "name": cls.NAME, "category": cls.CATEGORY, "description": cls.DESCRIPTION,
                 "reactive": cls.REACTIVE, "params": [p.to_json() for p in cls.PARAMS]}
+
+    @classmethod
+    def migrate(cls, params: dict) -> dict:
+        """Eski sürümün kaydettiği parametreleri bugünkü şemaya çevirir (ör. yeniden adlandırılan bir ayar).
+        Kayıt temizlenmeden (library.clean_layer) ve katman kurulmadan önce çağrılır; varsayılan: aynen."""
+        return params
 
     @classmethod
     def param(cls, key: str) -> Param | None:

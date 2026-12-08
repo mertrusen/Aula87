@@ -95,6 +95,29 @@ def test_changes_are_written_once_and_only_settings_block(tmp_path):
     assert hw.state()["pending"] is False
 
 
+def test_self_define_and_off_are_written_with_keyboard_codes(tmp_path):
+    """Resmi uygulama Self-define için 21 (0x15), OFF için 0 yazıyor (KB.ini LedOpt ilk sütunu), numarasını değil."""
+    hw, dev, bus, seen = make(tmp_path)
+    hw.refresh()
+    hw.set({"effect": 19, "brightness": 3})
+    hw.flush()
+    b = SettingsBlock(dev.settings)
+    assert b.effect == 21 and b.brightness(21) == 3
+    assert hw.state()["effect"] == 19                              # arayüz numarayı görür
+    hw.set({"effect": 20})
+    hw.flush()
+    assert SettingsBlock(dev.settings).effect == 0
+    assert hw.state()["effect"] == 20
+    dev.settings = dev.settings[:10] + b"\x13" + dev.settings[11:]  # eski sürümün yazdığı 19: tanınmayan kod
+    hw.refresh()
+    assert hw.state()["effect"] is None
+    with pytest.raises(ValueError, match=r"\(19\) tanınmıyor"):
+        hw.set({"brightness": 1})
+    hw.set({"effect": 1})                                          # listeden seçince düzelir
+    hw.flush()
+    assert SettingsBlock(dev.settings).effect == 1
+
+
 def test_color_goes_to_palette_slot_and_both_blocks_are_written(tmp_path):
     hw, dev, bus, seen = make(tmp_path)
     hw.refresh()
@@ -113,6 +136,42 @@ def test_color_goes_to_palette_slot_and_both_blocks_are_written(tmp_path):
     hw.flush()
     assert SettingsBlock(dev.settings).color_mode(2) == 7
     assert [c for c, _ in dev.writes][-1] == P.CMD_SETTINGS_WRITE  # renk değişmedi: renk bloğu yeniden yazılmadı
+
+
+def test_self_define_keys_follow_official_order(tmp_path):
+    """Kendi deseni: resmi uygulama gibi ayar bloğu (efekt 21, [9] = 1), sonra 0x02 ile 384 byte renk."""
+    hw, dev, bus, seen = make(tmp_path)
+    hw.refresh()
+    before = dev.settings
+    keys = bytes(range(256)) + bytes(128)
+    hw.save_keys(keys)
+    assert hw.state()["pending"] and hw.state()["effect"] == 19
+    hw.flush()
+    assert [c for c, _ in dev.writes] == [P.CMD_SETTINGS_WRITE, P.CMD_KEYS_WRITE]
+    assert dev.writes[1][1] == keys
+    assert [p[1] for p in P.block_packets(P.CMD_KEYS_WRITE, keys)] == [0x02] * 28    # 28 paket, kayıttaki gibi
+    b = SettingsBlock(dev.settings)
+    assert b.effect == 21 and dev.settings[9] == 1
+    assert [i for i in range(128) if before[i] != dev.settings[i]] == [9, 10]
+    assert hw.state()["pending"] is False
+    with pytest.raises(ValueError):
+        hw.save_keys(b"\x00" * 10)
+
+
+def test_self_define_keys_wait_for_sleeping_keyboard(tmp_path):
+    hw, dev, bus, seen = make(tmp_path)
+    hw.refresh()
+    dev.asleep = True
+    hw.worker.awake = False
+    hw.save_keys(b"\x11" * 384)
+    hw.flush()
+    assert hw.state()["pending"] and hw.state()["error"]
+    dev.asleep = False
+    hw.worker.awake = True
+    bus.emit("device.link", {"awake": True})
+    hw.flush()
+    assert [c for c, _ in dev.writes] == [P.CMD_SETTINGS_WRITE, P.CMD_KEYS_WRITE]
+    assert dev.writes[1][1] == b"\x11" * 384
 
 
 def test_sleeping_keyboard_does_not_drop_connection_and_change_waits(tmp_path):
@@ -174,3 +233,47 @@ def test_offline_mode_applies_without_device(tmp_path):
     st = hw.state()
     assert st["effect"] == 13 and not st["pending"]
     assert next(e for e in st["effects"] if e["id"] == 13)["settings"]["speed"] == 0
+
+
+def test_self_define_flag_follows_the_effect(tmp_path):
+    """[9] = 1 kaldıkça klavye her efekti kendi deseni olarak oynatıyordu (Kendi deseni kaydedildikten sonra başka
+    efekt seçilince bayrak inmiyordu). Bayrak yalnız Kendi deseni seçiliyken 1."""
+    hw, dev, bus, seen = make(tmp_path)
+    hw.refresh()
+    hw.save_keys(b"\x22" * 384)
+    hw.flush()
+    assert dev.settings[9] == 1 and SettingsBlock(dev.settings).effect == 21
+    hw.set({"effect": 8})
+    hw.flush()
+    assert dev.settings[9] == 0 and SettingsBlock(dev.settings).effect == 8
+    hw.set({"effect": 19})                                         # listeden Kendi deseni: kayıtlı desen görünsün
+    hw.flush()
+    assert dev.settings[9] == 1
+    hw.set({"effect": 20})
+    hw.flush()
+    assert dev.settings[9] == 0
+
+
+def test_stuck_self_define_flag_is_fixed_on_connect(tmp_path):
+    hw, dev, bus, seen = make(tmp_path)
+    stuck = bytearray(dev.settings)
+    stuck[9], stuck[10] = 1, 8                                     # klavyede görülen hal: Yıldızlar + bayrak 1
+    dev.settings = bytes(stuck)
+    bus.emit("device.connected", {"model": 0x0B, "awake": True})
+    assert hw.state()["pending"]
+    hw.flush()
+    assert [c for c, _ in dev.writes] == [P.CMD_SETTINGS_WRITE]
+    assert [i for i in range(128) if stuck[i] != dev.settings[i]] == [9]   # yalnız bayrak değişti
+    assert hw.state()["pending"] is False and hw.state()["effect"] == 8
+    hw.refresh()
+    hw.flush()
+    assert len(dev.writes) == 1                                    # düzgün blok yeniden yazılmaz
+
+
+def test_pending_keys_do_not_raise_flag_for_another_effect(tmp_path):
+    hw, dev, bus, seen = make(tmp_path)
+    hw.refresh()
+    hw.save_keys(b"\x33" * 384)
+    hw.set({"effect": 5})                                          # yazılmadan önce başka efekt seçildi
+    hw.flush()
+    assert SettingsBlock(dev.settings).effect == 5 and dev.settings[9] == 0

@@ -1,10 +1,11 @@
 """Efekt motoru: donanımsız, sahte worker ile."""
 import numpy as np
+import pytest
 
 from aula87.device import protocol as P
 from aula87.events import EventBus
 from aula87.layout import Layout
-from aula87.lighting.engine import Engine, Scene
+from aula87.lighting.engine import SMOOTHNESS, Engine, Scene
 from aula87.lighting.layers import Breathing, Gradient, GroupColors, Solid, Twinkle, Wave
 
 
@@ -107,7 +108,7 @@ def test_every_layer_type_fits_budget():
         Gradient(["#0072B2", "#CC79A7"], speed=2.0),
         Wave(["#0072B2", "#E69F00"], speed=1.0),
         Breathing(["#F0E442"], keys="wasd"),
-        Twinkle(["#FFFFFF", "#56B4E9"], density=2.0, seed=1),
+        Twinkle(["#FFFFFF", "#56B4E9"], count=80, seed=1),
         GroupColors([{"keys": ["KeyJ", "KeyK", "KeyL"], "color": "#56B4E9"}]),
     ]
     for fps in (15, 24, 30):
@@ -119,6 +120,54 @@ def test_every_layer_type_fits_budget():
                 pkts, _ = e.frame(float(t), s)
                 assert len(pkts) <= e.packet_budget, (type(layer).__name__, fps, len(pkts))
                 assert all(len(p) == 20 and p[0] == 0x13 for p in pkts)
+
+
+@pytest.mark.parametrize("count,fade", [(15, 1.4), (5, 1.4), (35, 1.4), (60, 1.4), (4, 0.4), (26, 4.0), (80, 5.0), (1, 0.1)])
+def test_twinkle_never_needs_color_limiting(count, fade):
+    """Yıldızlar klavyenin renk sınırına takılmaz: giden kare çizilenin birebir aynısı. Eskiden karelerin %98'i
+    sınırlanıyordu: parlaklık ileri geri zıplıyor, yıldızların bir kısmı yanlış renkte görünüyordu."""
+    e = engine()
+    s = Scene((Solid("#0A1A33"), Twinkle(["#FFFFFF", "#56B4E9", "#F0E442"], count=count, fade=fade, seed=3)))
+    e.set_scene(s)
+    lit = 0
+    for i in range(int(11.3 * 12)):
+        t = i / 11.3
+        r = e.render(t, s)
+        pkts, q = e.frame(t, s)
+        assert np.array_equal(r, q) and len(pkts) <= e.packet_budget, (t, len(pkts))
+        lit = max(lit, int((r != (10, 26, 51)).any(axis=1).sum()))   # zeminden farklı tuş
+    assert lit > 0
+
+
+@pytest.mark.parametrize("level", range(len(SMOOTHNESS)))
+def test_smoothness_budget_limits_frames_and_twinkle_follows(level):
+    """Akıcılık: kare başına paket bütçesi her kademede tutulur; yıldızlar yeni bütçeye göre yeniden plan yapar ve
+    geçişten sonra (eski dalgalar sönünce) yine hiç sınırlanmaz."""
+    budget = SMOOTHNESS[level][1]
+    e = engine()
+    wave = Scene((Wave(["#0072B2", "#E69F00"], speed=0.8, size=0.7),))
+    e.set_scene(wave)
+    e.set_budget(budget)
+    assert e.packet_budget == budget and e.ctx.budget == budget
+    for t in np.linspace(0, 2, 8):
+        pkts, _ = e.frame(float(t), wave)
+        assert len(pkts) <= budget
+    s = Scene((Solid("#0A1A33"), Twinkle(["#FFFFFF", "#56B4E9", "#F0E442"], count=30, fade=1.4, seed=3)))
+    e.set_budget(11)
+    e.set_scene(s)
+    fps = 11.3
+    for i in range(30):
+        e.frame(i / fps, s)
+    e.set_budget(budget)                       # canlı değişim: sahne baştan kurulmaz
+    # geçiş: eski dalgalar en çok bir sönme süresi yaşar, sonra motor 24 sığan kareyle renk sayısını geri açar (~2.5 sn)
+    for i in range(30, 30 + int(fps * 4)):
+        pkts, _ = e.frame(i / fps, s)
+        assert len(pkts) <= budget
+    for i in range(30 + int(fps * 4), 180):
+        t = i / fps
+        r = e.render(t, s)
+        pkts, q = e.frame(t, s)
+        assert np.array_equal(r, q) and len(pkts) <= budget, (t, len(pkts))
 
 
 def test_mask_limits_layer():

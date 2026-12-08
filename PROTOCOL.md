@@ -10,10 +10,11 @@ Kaynak: OpenRGB #5166 (AULA F99, aynı dongle). F87 üzerinde 2026-12-03'te doğ
 - Dongle'ın `0xFF04` kanalında 8 byte'lık feature report 6 var (HidP_GetCaps ile ölçüldü), kullanılmıyor.
 - Kablolu mod ayrı bir cihaz: aşağıda "Kablolu bağlantı".
 
-## Kablolu bağlantı (USB kablosu): F87'de doğrulanmadı
+## Kablolu bağlantı (USB kablosu): F87 Pro'da doğrulandı (2026-12-08)
 Kablo takılınca klavye başka bir cihaz olarak görünür: VID `258A` PID `010C`, "BY Tech / Gaming Keyboard" (resmi
 uygulamanın KB.ini'si: `VID/PID` kablolu, `VID_Wireless/PID_Wireless` dongle). `0xFF02` kanalı yok; üretici kanalları
-interface 1'de usage_page `0xFF00` (Col03/05/06). Bu PC'de kablo hiç takılmadı, aşağıdakiler kaynaktan.
+interface 1'de usage_page `0xFF00` (Col03/05/06). Üçünden yalnızca biri 520 byte'lık feature report 6 taşıyor, diğer
+ikisinin rapor biçimi uymaz (beklenen, log'da yalnızca hata ayıklama satırı).
 
 Kaynak: OpenRGB MR 3062 ("Sinowealth 010C", aynı VID/PID'li AULA klavyeler). Kanal: interface 1, usage_page `0xFF00`,
 usage `0x0001`, **feature report ID 6, 520 byte** (ID dahil).
@@ -32,8 +33,22 @@ Uygulamanın güvenlik kapıları (`device/wired.py`, `worker._connect_wired`):
 3. Kablolu bağlantıda klavyenin kalıcı ayarlarına (efekt, renk, parlaklık) dokunulmaz: o komutların kablolu karşılığı
    bilinmiyor. Yalnızca canlı kare gönderilir.
 
-Kablolu bağlantı varken uygulama kabloyu seçer (paket kaybı yok, renk sınırı yok, ~30 kare/sn). Kablo çıkınca dongle'a
-döner.
+Kablolu bağlantı varken uygulama kabloyu seçer (paket kaybı yok, renk sınırı yok). Kablo çıkınca dongle'a döner.
+
+F87 Pro'da ölçülenler (2026-12-08):
+- Model cevabı byte 8–13 `03 00 00 00 01 0b`: dongle'daki Psd ile aynı, model `0x0B`.
+- Tuş tuş kare doğru: 87 tuşun hepsi dongle'daki LED numaralarıyla yanıyor (`tools\wired_led_probe.py`).
+- Bir `send_feature_report` (520 B) ~67 ms sürüyor: kontrol ucu, ms'de 8 byte. Yani kablo ~14.5 kare/sn'de doyuyor
+  (dongle'ın Dengeli kademesinden biraz hızlı, ama renk sınırı yok).
+- Tuş atama (`0x01`), makro (`0x03`), kendi deseni (`0x02`) ve ayar blokları kablodan yazılmıyor (kablolu karşılıkları
+  bilinmiyor). Bekleyen yazmalar klavye dongle'la bağlanınca gider.
+
+### Yan barlar ve ok tuşlarının üstündeki şerit
+- Kullanılmayan LED yuvaları (0–125 arasında 87 tuş dışındakiler) kabloda tek tek yakıldı: sol ve sağ yan bar
+  sönük kaldı, hiçbir yuva onları yakmıyor.
+- Ok tuşlarının üstündeki şerit canlı kare akarken de kendi RGB kaydırma efektini oynuyor: kareden etkilenmiyor.
+- Resmi uygulamada da yan ışık ayarı yok (KB.ini MatrixLen=128, şablonlarda yan bar alanı yok). Barlar klavyenin
+  kendi denetiminde; bilinmeyen komut denenmedi.
 
 ## Paket (20 byte)
 | Byte | Anlam |
@@ -108,10 +123,92 @@ Bu bloklar kalıcı ayar. Saniyede birçok kez yazma; animasyon için `0x88` kul
 - Kare üretimi ≤ 1.2 ms (dalga, OKLab k-means dahil), `tools/engine_bench.py`.
 - Akış sürerken ayar bloğu okuma + yazma (0x44 + 0x04, echo bekleyerek) sorunsuz: 0.22 sn. Bu sırada kareler bekletiliyor, iş bitince akış devam ediyor.
 
+## Tuş haritası, makro, kalıcı tuş tuş renk (USBPcap kaydı, 2026-12-04)
+Resmi uygulamayla alınan ikinci kayıt. Analizden sonra silindi, bulgular aşağıda. Dongle bu kez USBPcap4'teydi
+(adres 7): port değişince hub numarası da değişiyor. `capture.ps1` bütün hub'ları kaydettiği için sorun değil, analizde
+hangi hub'da `13 …` paketleri varsa o kullanılır.
+
+- Resmi uygulama açılışta yalnızca `0x07` ve `0x05` gönderiyor. Tuş haritasını, makroları ve tuş tuş renkleri
+  klavyeden **okumuyor**: kendi kaydını tutup her kaydette bütün tabloyu yeniden yazıyor. Okuma komutu görülmedi; yazan
+  taraf tabloyu kendisi tutmalı.
+- Üçü de bilinen çok paketli yazma biçiminde: byte[4] o paketteki veri uzunluğu, her paket echo ile onaylanıyor, resmi
+  uygulama ~24 ms/paket.
+
+### `0x01` tuş haritası yazma (Default, FN1, FN2)
+- 37 paket (`0x25`), 512 byte = 128 yuva × 4 byte. Son iki byte (`[510..511]`) `5A A5`.
+- **Katman byte[4]'ün üst yarısında** (veri uzunluğu alt yarıda): `0` Default, `1` FN1, `2` FN2. Resmi uygulamanın FN1
+  yazması `13 01 25 00 1E …` ile başlıyor, son paketi `13 01 25 24 18 … 5A A5 …`. Başka komut yok, aynı `0x01`.
+- Yuva numarası = LED numarası (KB.ini `[KEY]` son alanı, sütun×6 + satır). Tuşu olmayan yuvalar `00 00 00 00`.
+- Yuva: `[tür] [b1] [b2] [b3]`, hepsi resmi uygulamanın kaydıyla doğrulandı (2026-12-04, üçüncü kayıt):
+  - tür `00`: tuş ya da kısayol, `00 MM 00 KK`. MM değiştirici bit maskesi (01 LCtrl, 02 LShift, 04 LAlt, 08 LWin,
+    10 RCtrl, 20 RShift, 40 RAlt, 80 RWin), KK HID usage. Değiştirici tuşun kendisi yalnız biti taşıyor (LShift
+    `00 02 00 00`). Kısayol aynı yuvada: Delete → Ctrl+Shift+Z `00 03 00 1D`. **Tuşu kapatmak** `00 00 00 00`.
+  - tür `02`: tüketici (medya) tuşu, `02 00 HH LL` (büyük uçlu usage): E9 ses+, EA ses−, E2 sessiz, B5 sonraki,
+    B6 önceki, B7 durdur, CD oynat/duraklat, 0192 hesap makinesi, 6F/70 ekran parlaklığı.
+  - tür `03`: makro, `03 KİP SAYI SIRA`. KİP `01` SAYI kez, `02` başka bir tuşa basılana kadar, `04` basılı tuttukça
+    (SAYI 1). SIRA, `0x03` bloğundaki makronun sırası (0'dan).
+  - tür `0D`: Fn (yuva 59, `0D 00 00 00`). Bu yuvaya dokunulmamalı.
+  - tür `07`, `08`: FN1 katmanındaki klavye işlevleri (ışık, Win kilidi, …). Fabrika FN1 tablosu KB.ini `[FN1]`'den,
+    kayıttakiyle birebir: `data/keymap_fn1_factory.bin`. FN2 fabrikada boş (bütün yuvalar `00`, sonda `5A A5`).
+- Win+L (kilitle) `00 08 00 0F`.
+- Kayıtta görülen değişiklikler: CapsLock (yuva 3) → `00 00 00 29` (Esc); 3 (yuva 19) → `0D` (J) ve geri; T (yuva 32)
+  → makro; Home → `02 00 00 E9` → `02 00 01 92`; End → `00 00 00 00`; Insert → `03 02 01 01`; PrtSc → `03 04 01 00`.
+- Kullanıcının resmi uygulamayla önceden yaptığı atamalar da tabloda: Insert → KP4, ScrollLock → KP8, Home → KP5,
+  PageUp → KP6, PageDown → NumLock. Geri kalan bütün yuvalarda tuşun kendi HID kodu var, yani varsayılan tablo klavye
+  haritasından üretilebilir.
+- **Aula87'de (2026-12-04):** `device/keytable.py` fabrika tablosunu klavye haritasından üretiyor; kayıttaki resmi
+  tabloyla byte byte, ilk paketiyle birebir aynı (`tests/test_keytable.py`, `data/keymap_official.bin`). Klavyede
+  denendi (`tools/hw_keymap_probe.py`): fabrika tablosu ve CapsLock → Esc, 37 paketin hepsi onaylandı (0.35 sn); 90 sn
+  dinlemede klavyeden hiç CapsLock gelmedi, basışlar Esc olarak geldi; sonra fabrika tablosu geri yazıldı.
+  `device/hwkeymap.py` Tuş Atama'daki "Klavyeye yaz" ile her zaman katmanının yazılabilen atamalarını yazar.
+
+### `0x03` makro yazma (çözüldü, 2026-12-04 üçüncü kayıt)
+- Resmi uygulama her kaydette önce `0x01` tablosunu, ~1 sn sonra `0x03` makro bloğunu yazıyor (makro yoksa `0x03`
+  yok). Bütün makrolar tek blokta, `5A A5` yok, katman yarısı 0.
+- Baş: makro başına `[başlangıç][uzunluk]`, ikisi de küçük uçlu 16 bit, başlangıç bloğun başından.
+- Gövde: `[ad uzunluğu, byte] [ad UTF-16LE] [olay × 4]`. İlk kayıttaki `02 74 00` = 2 byte'lık ad "t".
+- Olay `[bayrak] [gecikme yüksek] [gecikme düşük] [HID kodu]`, gecikme ms (büyük uçlu). Bayrak `00` basma, `80` bırakma,
+  `10` değiştirici basma, `90` değiştirici bırakma (değiştiricinin kodu E0–E7).
+- Örnek, "AB" (A, B; B'den sonra 300 ms) tek başına: `04 00 15 00 | 04 41 00 42 00 | 00 00 32 04 | 80 00 32 04 |
+  00 01 2C 05 | 80 00 32 05`. İki makro ("KC" = Ctrl+C ve "AB"): `08 00 15 00 1D 00 15 00 …`. Tablodaki SIRA bu
+  sıraya bakar; resmi uygulama makroları sıralarken tabloyu da yeniden yazıyor.
+- Resmi uygulama kayıtta her olaya 50 ms koyuyor. **Gecikme olaydan sonra bekleniyor** (klavyede ölçüldü,
+  2026-12-04, `tools/hw_keymap_probe.py --macro`): Sol Shift, Sağ Shift, 1000 ms, Sol Shift; 2 tur makrosunda Sağ Shift
+  bırakma ile sonraki Sol Shift basma arası 998 ms, diğer olaylar arası 7–14 ms, ikinci tur hemen arkasından. Klavye
+  makroyu Aula87 kapalıyken kendisi oynattı. Aula87'nin çevirisi (`hwmacro.convert`) buna göre.
+- Bloğun sınırı bilinmiyor (resmi uygulamada `MacroBufferSize` diye bir cihaz seçeneği var, değeri görülmedi). Aula87
+  bloğu 512 byte'ta kesiyor, sığmayan makro yazılımda kalıyor.
+- **Aula87'de:** `device/hwmacro.py` makroyu bu biçime çevirir (resmi bloklarla byte byte aynı,
+  `tests/test_hwmacro.py`). Klavyeye yazılamayanlar yazılımda kalır: aç/kapat kipi, metin adımı, makro içinde medya
+  tuşu, ilk tuştan önce bekleme, 65 sn'den uzun bekleme, 255'ten çok tekrar. Ad 8 harfe kısalır.
+
+### `0x02` tuş tuş renk yazma (Self-define)
+- Sıra: `0x44` ayar bloğunu oku, `0x04` ayar bloğunu yaz, `0x02` renkler. Bu kez `0x09` renk bloğu yazılmadı.
+- 28 paket (`0x1C`), 384 byte = 128 LED × RGB, LED numarası sırasıyla. `5A A5` yok. Rengi olmayan LED `00 00 00`.
+- Ayar bloğunda değişen: `[10]` 02 → `0x15` (Self-define'ın kodu 21), `[9]` 00 → 01.
+- **`[9]` Kendi deseni bayrağı (klavyede görüldü, 2026-12-04):** 1 kaldıkça klavye `[10]`'daki efekt ne olursa olsun
+  kendi desenini oynatıyor (efekt 8 + `[9]` = 1 → kendi deseni). Aula87 kaydettikten sonra bayrağı indirmiyordu,
+  bütün donanım efektleri kendi deseni olarak görünüyordu. Artık her `0x04` yazmasında `[9]` = 1 yalnız `[10]` = 21
+  iken, yoksa 0 (`hardware.flag_stuck`, bağlanınca takılı bulunursa kendiliğinden düzeltilir).
+- **Aula87'de (2026-12-04):** Aydınlatma > Klavye > Kendi deseni > "Sahneyi klavyeye kaydet" aynı sırayı gönderir
+  (`HardwareEffects.save_keys`: `0x44` oku, `[10]` = 21 ve `[9]` = 1 ile `0x04`, sonra `0x02`). Renkler sahnenin o
+  anki karesi, tam parlaklıkta (parlaklığı klavyenin Self-define ayarı belirler). Klavyede denenmedi.
+- **Efekt kodu LedOpt sırası değil, LedOpt satırının ilk sütunu** ("hw"): 1–18 sırayla aynı, `LedOpt19=21,…`
+  (Self-define), `LedOpt20=0,…` (OFF). Aula87 eskiden Self-define için 19, OFF için 20 yazıyordu; düzeltildi
+  (`hw_effects.code`, ayar bloğunda hem `[10]` hem parlaklık/hız çifti bu kodla).
+
+### Durum paketi `0x0A`
+Açılışta `13 0A 01 00 04 02 00 …` / `04 02 01`, `0x05`'ten sonra `04 05 64 01` (pil?), `0x02` yazmasından sonra
+`04 07 00`. byte[5] tür gibi; çözülmedi.
+
 ## Bilinmeyen
 - Renk bloğunun geri kalanı (diğer efektlerin renkleri), ayar bloğunun diğer alanları
-- Renk bloğunu okuma komutu
-- Tuş atama, makro komutları. Resmi uygulama atamaları klavyenin hafızasına yazıyor: uygulama kapalıyken de kalıyor (kullanıcının numpad ataması böyle). Komutlar kaydedilmedi; Aula87 hiçbir atama komutu göndermiyor, yani resmi uygulamayla yapılan atamalar olduğu gibi kalıyor. Çözmek için: `tools/capture.ps1` açıkken resmi uygulamada tek bir tuşa atama yap, kaydet, kaldır; `tools/decode.py` ile zaman çizelgesi, `tools/blocks.py` ile blok farkı. Kayıt yazılan tuşları da içerdiği için analizden sonra silinmeli.
+- Renk bloğunu, tuş haritasını, makroları okuma komutu (resmi uygulama da okumuyor)
+- Makro bloğunun en büyük boyu (`MacroBufferSize`).
+  Aula87 yalnızca "Klavyeye yaz" açıkken `0x01` (Default katmanı, bütün tablo) ve gerekirse `0x03` gönderir; FN1/FN2'ye
+  yalnızca `tools/hw_keymap_probe.py --factory` yazar (fabrika hali). Yöntem: `tools/capture.ps1` açıkken resmi
+  uygulamada tek bir değişiklik, kaydet; `tools/decode.py` ile zaman çizelgesi. Kayıt yazılan tuşları da içerdiği için
+  analizden sonra silinmeli.
 - Yan barların (sol/sağ) ve yön tuşlarının üstündeki barın LED'leri: `0x88` mod `0x10` ile tuşların LED numaraları gönderildiğinde bunlar efekt renginde kalıyor. Adaylar haritada tuşu olmayan numaralar: 6, 23, 29, 41, 47, 70, 71, 75–77, 87, 88, 93, 99, 100, 102–125 (KB.ini 0..101 arasını 87 tuşa veriyor; kablolu protokolde 126 LED yuvası var). Ayrı bir kanal da olabilir. `tools/side_led_probe.py` bu numaraları bilinen kare komutuyla tek tek beyaz yakıyor (yeni komut yok); klavyeye bakarak çalıştırılmalı, yanan barın numarası buraya yazılmalı.
 
 ## Tuş tuş renk (`0x88` mod `0x10`), doğrulandı
@@ -159,6 +256,7 @@ Bu bloklar kalıcı ayar. Saniyede birçok kez yazma; animasyon için `0x88` kul
   - Yıldızlar, başsız: 11.2 kare/sn, sorgu 110, kayıp 1.
   - Önce: tam klavye ~9.4 kare/sn.
   - Araçlar: `tools/gui_pacing.py` (pencereli uygulama), `tools/pacing_probe.py` (başsız worker).
+- **Daha sık paket: Akıcılık ayarı** (2026-12-04 akşam, temiz hat, `loss_split` 150 sorgu × 2 konum): aşağı yön 7.5 ms %0, 6.5 ms %0–0.7, 5.5 ms %0–0.7, 4.5 ms %0–0.7, 4.0 ms %2, 3.5 ms %1.3–4. **Ama yukarı yön (yalnız biri gelen cevap) 4.5 ms'de %20–21, 4.0'da %29, 3.5'te %34–37**: klavye radyosu cevap gönderemeyecek kadar meşgul; tuş basışları da o yoldan geliyor. 5.5 ms'de yukarı yön %1–3, 6.5 ms'de %0. Bu yüzden alt sınır 5.5 ms. Gerçek paket süresi ~3.9 ms'de doyuyor (USB yazma), 3.5 ms'nin altı hızlanmıyor. Kare/sn (dalga ve ateş, 15 sn): 8.5 ms/12 paket 9.2; 7.5/11 11.1; 6.5/11 12.5; 5.5/11 14.2–14.3; 5.5/10 15.6; 4.5/11 16.6 (kullanılmıyor). Kare başına 10 pakette tam klavyeye ~3 renk sığıyor (11'de ~6–7, 12'de ~9). Hat kötüyken aynı gün 5.5 ms'de sorgu kaybı %9 da görüldü: kayıp olursa hat bekçisi aralığı açıyor.
 
 ### Klavye uykusu
 - Klavye bir süre tuşa basılmayınca uyuyor. Dongle bu sırada paketleri yine kabul ediyor (yazma hatası yok) ama hiçbir şeye cevap gelmiyor, `0x05` de cevapsız. Herhangi bir tuşa basınca uyanıyor.

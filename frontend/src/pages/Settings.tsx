@@ -1,10 +1,12 @@
-/** Ayarlar: dil, önizlemedeki klavye harfleri, tepside çalışma, Windows ile başlatma, klavyenin hafızası, hakkında. */
-import { CpuIcon, InfoIcon, KeyboardIcon, PowerIcon, TranslateIcon, type Icon } from '@phosphor-icons/react'
+/** Ayarlar: ışık akışı (akıcılık), dil, önizlemedeki klavye harfleri, tepside çalışma, Windows ile başlatma, klavyenin
+ *  hafızası, hakkında. */
+import { CpuIcon, GaugeIcon, InfoIcon, KeyboardIcon, PowerIcon, TranslateIcon, type Icon } from '@phosphor-icons/react'
 import type { ReactNode } from 'react'
 import type { Language, Legends } from '../bridge/types'
 import { TopBar, linkName } from '../components/TopBar'
-import { Segmented, Toggle } from '../components/ui'
+import { Readout, Segmented, Toggle } from '../components/ui'
 import { t, tk } from '../i18n'
+import { fmt, pct } from '../lib/format'
 import { LEGEND_SETS, legendFor, type LegendSet } from '../lib/legends'
 import { actions, useApp } from '../store/app'
 
@@ -103,6 +105,73 @@ function LegendPicker() {
   )
 }
 
+/** Akıcılık kademeleri (aula87/lighting/engine.py SMOOTHNESS ile aynı sıra). Kare süresi = paket sayısı x paket
+ *  aralığı: kademe yükseldikçe paketler sıklaşır, üst iki kademede kare başına paket de azalır (daha az renk). */
+const SMOOTHNESS: { name: string; hint: string }[] = [
+  { name: tk('Renkli'), hint: tk('Karede en çok renk (~9), ~9 kare/sn. Yavaş, renk geçişli sahneler için.') },
+  { name: tk('Dengeli'), hint: tk('Varsayılan: ~11 kare/sn, karede ~7 renk. Kablosuzda en sağlam ayar.') },
+  { name: tk('Akıcı'), hint: tk('~12,5 kare/sn, renk aynı: paketler daha sık gider. Hat gürültülüyse paket kaybı artar.') },
+  {
+    name: tk('Daha akıcı'),
+    hint: tk('~14 kare/sn, renk aynı. Klavyenin güvenle kaldırdığı en sık paket; hat zayıfsa Aula87 paketleri kendisi seyreltir.'),
+  },
+  {
+    name: tk('En akıcı'),
+    hint: tk('~15,5 kare/sn ama karede yarı yarıya renk (~3): renk geçişleri basamaklı görünür. Ateş gibi hızlı efektler için.'),
+  },
+]
+
+/** Seçili kademenin klavyedeki sonucu: arka ucun her saniye gönderdiği akış ve hat ölçümleri. */
+function StreamNow() {
+  const stream = useApp((s) => s.stream)
+  const link = useApp((s) => s.link)
+  const device = useApp((s) => s.device)
+  const enabled = useApp((s) => s.lighting.enabled)
+  let why = ''
+  if (!device.connected) why = t('Klavye bağlı değil: ölçüm yok.')
+  else if (device.awake === false) why = t('Klavye uykuda: bir tuşa basınca ölçüm gelir.')
+  else if (!enabled) why = t('Işık klavyenin kendi efektinde: akış yok.')
+  if (why) return <p className="px-4 pb-4 text-xs text-muted">{why}</p>
+  return (
+    <div className="mx-4 mb-4 grid grid-cols-4 gap-3 rounded-md border border-line px-3 py-2.5">
+      <Readout value={fmt(stream.fps, 1)} caption={t('Kare/sn')} />
+      <Readout value={String(stream.colors)} caption={t('Renk')} />
+      <Readout value={fmt(link.spacingMs, 1)} unit="ms" caption={t('Paket aralığı')} />
+      <Readout value={pct(link.lossPct)} caption={t('Kayıp')} />
+    </div>
+  )
+}
+
+function SmoothnessPicker() {
+  const level = useApp((s) => s.settings.smoothness)
+  const wired = useApp((s) => s.device.link === 'wired')
+  const cur = SMOOTHNESS[level] ?? SMOOTHNESS[1]
+  return (
+    <div>
+      <SettingRow
+        label={t('Akıcılık')}
+        hint={
+          wired
+            ? t('Kabloda etkisi yok: bütün klavye tek raporda gider, renk sınırı yok.')
+            : t('Kablosuzda klavye saniyede sınırlı paket alır: kare hızı arttıkça karede daha az renk sığar. Değişiklik hemen klavyede görünür.')
+        }
+      >
+        <GaugeIcon size={18} weight="light" className="text-faint" />
+      </SettingRow>
+      <div className="px-4 pb-3">
+        <Segmented<string>
+          className="w-full"
+          value={String(level)}
+          options={SMOOTHNESS.map((o, i) => ({ value: String(i), label: t(o.name) }))}
+          onChange={(v) => void actions.setSettings({ smoothness: Number(v) })}
+        />
+        <p className="mt-1.5 text-xs leading-[16px] text-muted">{t(cur.hint)}</p>
+      </div>
+      {!wired && <StreamNow />}
+    </div>
+  )
+}
+
 export function Settings() {
   const s = useApp((st) => st.settings)
   const device = useApp((st) => st.device)
@@ -114,6 +183,10 @@ export function Settings() {
       <TopBar title={t('Ayarlar')} />
       <div className="min-h-0 flex-1 overflow-y-auto bg-stage">
         <div className="mx-auto w-full max-w-[760px] px-6 py-6">
+          <Group title={t('Işık akışı')} icon={GaugeIcon}>
+            <SmoothnessPicker />
+          </Group>
+
           <Group title={t('Dil ve görünüm')} icon={TranslateIcon}>
             <SettingRow label={t('Dil')} hint={t('Otomatik: Windows diline uyar ({lang}).', { lang: sysLang })}>
               <Segmented<Language>
@@ -182,10 +255,15 @@ export function Settings() {
             <SettingRow
               label={t('Tuş atamaları ve makrolar')}
               hint={t(
-                'Resmi uygulamayla klavyeye yazdığın atamalar ve makrolar (ör. numpad) klavyenin hafızasında durur. Aula87 onlara dokunmaz, silmez.',
+                'Resmi uygulamayla klavyeye yazdığın atamalar ve makrolar klavyenin hafızasında durur. Tuş Atama’da “Klavyeye yaz” açılırsa Aula87’nin atamaları ve makroları onların yerine geçer ve Aula87 kapalıyken de çalışır. Num Lock katmanı (Win + End) yalnızca Aula87 açıkken çalışır.',
               )}
             >
-              <InfoIcon size={18} weight="light" className="text-faint" />
+              <button
+                className="inline-flex h-[26px] items-center rounded-md border border-line-strong px-2.5 text-sm text-dim hover:bg-hover hover:text-text"
+                onClick={() => actions.setPage('keymap')}
+              >
+                {t('Tuş Atama')}
+              </button>
             </SettingRow>
           </Group>
 

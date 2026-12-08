@@ -1,5 +1,5 @@
 /** Sağ panel: seçili katmanın ayarları (efekt şemasından kurulur) ya da katman seçili değilse sahnenin bilgisi. */
-import { ArrowCounterClockwiseIcon, CopyIcon, StackIcon, TrashIcon } from '@phosphor-icons/react'
+import { ArrowCounterClockwiseIcon, CaretDownIcon, CaretRightIcon, CopyIcon, StackIcon, TrashIcon } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
 import type { LayerSpec } from '../../bridge/types'
 import { t, tx } from '../../i18n'
@@ -37,7 +37,6 @@ function NameInput({ value, placeholder, onCommit }: { value: string; placeholde
 
 function LayerInspector({ layer }: { layer: LayerSpec }) {
   const effects = useEffects()
-  const blends = useApp((s) => s.catalog.blends)
   const categories = useApp((s) => s.catalog.categories)
   const e = effects.get(layer.type)
   const Icon = CATEGORY_ICON[e?.category ?? 'temel']
@@ -73,38 +72,9 @@ function LayerInspector({ layer }: { layer: LayerSpec }) {
         {e && <p className="mt-2 text-xs leading-[16px] text-muted">{tx(e.description)}</p>}
       </header>
 
-      <Section title={t('Katman')}>
-        <ParamRow label={t('Görünür')}>
-          <div className="flex h-[26px] items-center">
-            <Toggle checked={layer.enabled} onChange={(v) => editor.update(layer.id, { enabled: v })} />
-          </div>
-        </ParamRow>
-        <ParamRow label={t('Opaklık')}>
-          <Scrub
-            className="w-full"
-            value={Math.round(layer.opacity * 100)}
-            min={0}
-            max={100}
-            format={(v) => pct(v, 0)}
-            onChange={(v) => editor.update(layer.id, { opacity: v / 100 })}
-          />
-        </ParamRow>
-        <ParamRow label={t('Karışım')} wide>
-          <Segmented
-            value={layer.blend}
-            options={blends.map((b) => ({ value: b.id, label: tx(b.name) }))}
-            onChange={(blend) => editor.update(layer.id, { blend })}
-          />
-        </ParamRow>
-        <ParamRow label={t('Tuşlar')} wide>
-          <KeysField layer={layer} />
-        </ParamRow>
-      </Section>
-
       {params.length > 0 && (
         <Section
           title={tx(e?.name) || t('Efekt')}
-          className="border-b-0"
           aside={
             changed && (
               <button
@@ -127,6 +97,75 @@ function LayerInspector({ layer }: { layer: LayerSpec }) {
             />
           ))}
         </Section>
+      )}
+
+      <Section title={t('Katman')} className="border-b-0">
+        <ParamRow label={t('Görünür')}>
+          <div className="flex h-[26px] items-center">
+            <Toggle checked={layer.enabled} onChange={(v) => editor.update(layer.id, { enabled: v })} />
+          </div>
+        </ParamRow>
+        <ParamRow label={t('Tuşlar')} wide>
+          <KeysField layer={layer} />
+        </ParamRow>
+        <BlendGroup layer={layer} />
+      </Section>
+    </div>
+  )
+}
+
+/** Opaklık + karışım: çoğu zaman dokunulmaz, o yüzden katlı. Varsayılandan farklıysa açık başlar; kapalıyken özet
+ *  gösterir. Karışım adları kısa ("Üstüne", "Ekle"…), seçilenin ne yaptığı altında tek cümleyle yazar. */
+function BlendGroup({ layer }: { layer: LayerSpec }) {
+  const blends = useApp((s) => s.catalog.blends)
+  const custom = layer.opacity < 1 || layer.blend !== 'normal'
+  const [open, setOpen] = useState(custom)
+  const cur = blends.find((b) => b.id === layer.blend)
+  const Caret = open ? CaretDownIcon : CaretRightIcon
+  return (
+    <div className="mt-2 border-t border-line pt-1">
+      <button
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="-mx-1 flex h-8 w-[calc(100%+8px)] items-center gap-1.5 rounded-sm px-1 text-sm text-muted hover:bg-hover hover:text-text"
+      >
+        <Caret size={11} className="shrink-0" />
+        <span className="truncate">{t('Alttakiyle karışım')}</span>
+        <span className={`ml-auto shrink-0 text-xs ${custom ? 'text-tally' : 'text-faint'}`}>
+          {tx(cur?.name) || layer.blend} · {pct(layer.opacity * 100, 0)}
+        </span>
+      </button>
+      {open && (
+        <div className="pt-1">
+          <ParamRow
+            label={t('Opaklık')}
+            hint={t('bu katman ne kadar güçlü görünsün')}
+            modified={layer.opacity < 1}
+            onReset={() => editor.update(layer.id, { opacity: 1 })}
+          >
+            <Scrub
+              className="w-full"
+              value={Math.round(layer.opacity * 100)}
+              min={0}
+              max={100}
+              format={(v) => pct(v, 0)}
+              onChange={(v) => editor.update(layer.id, { opacity: v / 100 })}
+            />
+          </ParamRow>
+          <ParamRow
+            label={t('Karışım')}
+            wide
+            modified={layer.blend !== 'normal'}
+            onReset={() => editor.update(layer.id, { blend: 'normal' })}
+          >
+            <Segmented
+              value={layer.blend}
+              options={blends.map((b) => ({ value: b.id, label: tx(b.name) }))}
+              onChange={(blend) => editor.update(layer.id, { blend })}
+            />
+            {cur?.hint && <p className="mt-1.5 text-xs leading-[16px] text-muted">{tx(cur.hint)}</p>}
+          </ParamRow>
+        </div>
       )}
     </div>
   )

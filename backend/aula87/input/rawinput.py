@@ -6,11 +6,17 @@ RIDEV_INPUTSINK: pencere gizliyken/arka plandayken de gelir. Yalnızca AULA klav
 3554:FA09 ya da USB kablosu 258A:010C); dizüstünün kendi klavyesi ya da program içi SendInput efekti tetiklemez.
 
 Tuş, tarama koduyla tanınır (keycodes.py): klavye düzeni (Türkçe Q/F) değişse de doğru tuş yanar.
+
+Windows tuzağı (2026-12-04, ölçüldü): süreç klavye için Raw Input'a kayıtlıyken ve öndeki pencere bu sürecinse, aynı
+sürecin WH_KEYBOARD_LL kancası hiç çağrılmaz (Aula87 penceresi öndeyken Win katmanı ve atamalar çalışmıyordu).
+`yield_to_hook` açıkken (kanca kurulu) kendi penceremiz öne gelince kayıt kaldırılır, başka pencere öne gelince geri
+konur (EVENT_SYSTEM_FOREGROUND, bu iş parçacığında). Bu sırada tuşlar kancadan gelir (`paused`).
 """
 from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import threading
 from ctypes import wintypes as W
 from typing import Callable
@@ -24,9 +30,13 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+WINEVENTPROC = ctypes.WINFUNCTYPE(None, W.HANDLE, W.DWORD, W.HWND, W.LONG, W.LONG, W.DWORD, W.DWORD)
 
 WM_DESTROY = 0x0002
 WM_CLOSE = 0x0010
+WM_APP_SYNC = 0x8000 + 1        # kayıt durumunu yeniden değerlendir (başka iş parçacığından)
+EVENT_SYSTEM_FOREGROUND = 0x0003
+WINEVENT_OUTOFCONTEXT = 0x0000
 WM_INPUT = 0x00FF
 WM_TIMER = 0x0113
 RID_INPUT = 0x10000003
@@ -89,6 +99,12 @@ user32.DispatchMessageW.argtypes = [ctypes.POINTER(W.MSG)]
 user32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 user32.SetTimer.argtypes = [W.HWND, ctypes.c_size_t, W.UINT, W.LPVOID]
 user32.SetTimer.restype = ctypes.c_size_t
+user32.SetWinEventHook.argtypes = [W.DWORD, W.DWORD, W.HMODULE, WINEVENTPROC, W.DWORD, W.DWORD, W.DWORD]
+user32.SetWinEventHook.restype = W.HANDLE
+user32.UnhookWinEvent.argtypes = [W.HANDLE]
+user32.GetForegroundWindow.restype = W.HWND
+user32.GetWindowThreadProcessId.argtypes = [W.HWND, ctypes.POINTER(W.DWORD)]
+user32.GetWindowThreadProcessId.restype = W.DWORD
 kernel32.GetModuleHandleW.argtypes = [W.LPCWSTR]
 kernel32.GetModuleHandleW.restype = W.HMODULE
 
@@ -111,6 +127,16 @@ class RawKeyboard:
         self._ticks = 0
         self._buf = (ctypes.c_byte * 128)()
         self._proc = WNDPROC(self._wndproc)      # referans tutulmalı, yoksa çöp toplayıcı siler
+        self._fg_proc = WINEVENTPROC(self._on_foreground)
+        self.yield_to_hook = False   # kanca kuruluyken kendi penceremiz öndeyse kayıt kalkar (modül notu)
+        self.paused = False          # kayıt şu an kaldırılmış: tuşlar kancadan gelmeli
+        self._registered = False
+
+    def set_yield(self, on: bool) -> None:
+        """Kanca kuruldu/kalktı (herhangi bir iş parçacığından)."""
+        self.yield_to_hook = bool(on)
+        if self._hwnd:
+            user32.PostMessageW(self._hwnd, WM_APP_SYNC, 0, 0)
 
     def start(self, timeout: float = 2.0) -> bool:
         self._thread = threading.Thread(target=self._run, name="rawinput", daemon=True)
@@ -145,21 +171,54 @@ class RawKeyboard:
             if not hwnd:
                 raise ctypes.WinError(ctypes.get_last_error())
             self._hwnd = hwnd
-            dev = RAWINPUTDEVICE(0x01, 0x06, RIDEV_INPUTSINK, hwnd)      # genel masaüstü / klavye
-            if not user32.RegisterRawInputDevices(ctypes.byref(dev), 1, ctypes.sizeof(dev)):
+            if not self._register(True):
                 raise ctypes.WinError(ctypes.get_last_error())
             user32.SetTimer(hwnd, 1, 1000, None)
+            fg_hook = user32.SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, self._fg_proc,
+                                             0, 0, WINEVENT_OUTOFCONTEXT)
             self.ok = True
             self._ready.set()
             log.info("klavye dinleyicisi açık (%s)", ", ".join(self.vendors) if self.vendors else "bütün klavyeler")
+            self._sync()
             msg = W.MSG()
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 user32.DispatchMessageW(ctypes.byref(msg))
-            dev = RAWINPUTDEVICE(0x01, 0x06, RIDEV_REMOVE, None)
-            user32.RegisterRawInputDevices(ctypes.byref(dev), 1, ctypes.sizeof(dev))
+            if fg_hook:
+                user32.UnhookWinEvent(fg_hook)
+            self._register(False)
         finally:
             self._hwnd = None
+            self.paused = False
             user32.UnregisterClassW(name, hinst)
+
+    def _register(self, on: bool) -> bool:
+        """Raw Input kaydını koy/kaldır (bu iş parçacığında)."""
+        if on:
+            dev = RAWINPUTDEVICE(0x01, 0x06, RIDEV_INPUTSINK, self._hwnd)    # genel masaüstü / klavye
+        else:
+            dev = RAWINPUTDEVICE(0x01, 0x06, RIDEV_REMOVE, None)
+        ok = bool(user32.RegisterRawInputDevices(ctypes.byref(dev), 1, ctypes.sizeof(dev)))
+        if ok:
+            self._registered = on
+        return ok
+
+    def _sync(self) -> None:
+        """Kanca kuruluyken kendi penceremiz öndeyse kaydı kaldır, değilse geri koy."""
+        want_off = self.yield_to_hook and own_foreground()
+        if want_off and self._registered:
+            if self._register(False):
+                self.paused = True
+                log.info("Aula87 penceresi önde: Raw Input duraklatıldı (tuşlar kancadan)")
+        elif not want_off and not self._registered:
+            if self._register(True):
+                self.paused = False
+                log.info("Raw Input yeniden açık")
+
+    def _on_foreground(self, hook, event, hwnd, obj, child, thread, time_ms) -> None:
+        try:
+            self._sync()
+        except Exception:
+            log.exception("öndeki pencere değişimi işlenemedi")
 
     def _wndproc(self, hwnd, msg, wparam, lparam):
         try:
@@ -171,6 +230,9 @@ class RawKeyboard:
                     self._accept_cache.clear()        # alıcı çıkarılıp takılınca tanıtıcı değişebilir
                 if self.on_tick is not None:
                     self.on_tick()
+            elif msg == WM_APP_SYNC:
+                self._sync()
+                return 0
             elif msg == WM_CLOSE:
                 user32.DestroyWindow(hwnd)
                 return 0
@@ -207,6 +269,16 @@ class RawKeyboard:
         if ok is None:
             ok = self._accept_cache[hdev] = accepts(device_name(hdev), self.vendors)
         return ok
+
+
+def own_foreground() -> bool:
+    """Öndeki pencere bu sürecin mi (Aula87 penceresi)."""
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return False
+    pid = W.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value == os.getpid()
 
 
 def accepts(name: str, vendors: tuple[str, ...]) -> bool:

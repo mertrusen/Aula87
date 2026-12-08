@@ -63,7 +63,7 @@ function BlendMenu({ l }: { l: LayerSpec }) {
           <div className="label px-2 pb-1 pt-1.5">{t('Karışım')}</div>
           {blends.map((b) => (
             <MenuItem key={b.id} icon={b.id === l.blend ? CheckIcon : undefined} onSelect={() => editor.update(l.id, { blend: b.id })}>
-              {tx(b.name)}
+              <span title={tx(b.hint)}>{tx(b.name)}</span>
             </MenuItem>
           ))}
         </DropdownMenu.Content>

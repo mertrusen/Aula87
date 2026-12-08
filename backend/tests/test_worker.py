@@ -362,3 +362,26 @@ def test_static_frame_is_only_repeated_as_keepalive():
     live = [p for t, p in fake.writes if p[1] == P.CMD_LIVE]
     assert src.calls > 10                 # kare her seferinde hesaplanıyor
     assert 3 <= len(live) <= 6            # ama sadece KEEPALIVE (0.15 sn) aralığıyla gönderiliyor
+
+
+def test_set_floor_moves_link_and_open_device():
+    """Akıcılık: paket aralığının alt sınırı değişir, açık bağlantı hemen yeni aralıkla yazar. Kayıp aralığı açar,
+    sorunsuz akış yine sınıra indirir (altına değil)."""
+    w = W.DeviceWorker(EventBus(), spacing=W.SPACING_MIN)
+
+    class Dev:
+        min_gap = W.SPACING_MIN
+
+    w._dev = Dev()
+    w.set_floor(0.0055)
+    assert w.link.lo == 0.0055 and w.spacing == 0.0055 and w._dev.min_gap == 0.0055
+    for _ in range(3):
+        w.link.result(True)
+    assert w.link.spacing > 0.0055
+    for _ in range(W.LinkMonitor.SHRINK_AFTER * 10):
+        w.link.result(False)
+    assert w.link.spacing == 0.0055
+    w.set_floor(0.0085)
+    assert w.spacing == 0.0085 and w._dev.min_gap == 0.0085
+    w.set_floor(0.001)                                   # saçma değer: güvenli sınıra çekilir
+    assert w.spacing == 0.005

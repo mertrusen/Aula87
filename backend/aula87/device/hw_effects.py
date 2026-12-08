@@ -8,6 +8,10 @@ Numara = LedOpt sırası (1-20), gizliler dahil; arayüzdeki görünen sıra de�
 resmi uygulamanın yazdığı ayar bloğunda 1-20 için ayrı parlaklık/hız çifti var (17-20'nin varsayılanı farklı) ve renk
 bloğundaki paletler tam 13'te bitiyor: görünen ve renk seçilebilen son efekt LedOpt sırasıyla 13 (Sine_wave). Görünen
 sırayla olsaydı 11 olurdu.
+
+Klavyeye yazılan kod (`code`) LedOpt satırının ilk sütunu ("hw"): 1-18 numarayla aynı, Self-define 21, OFF 0. Ayar
+bloğunda etkin efekt ve parlaklık/hız çifti bu kodla (PROTOCOL.md, "Tuş tuş renk (kalıcı)": resmi uygulama
+Self-define için 0x15 yazdı). Arayüz ve ayarlar numarayı kullanır.
 """
 from __future__ import annotations
 
@@ -25,6 +29,7 @@ class HwEffect:
     random: bool       # renkli (gökkuşağı) modu var mı
     hidden: bool       # resmi arayüzde gizli
     verified: bool = False
+    code: int = 0      # klavyeye yazılan kod (KB.ini LedOpt ilk sütunu)
 
 
 # id: (isim, arayüz adı, speed, light, random, color)
@@ -52,13 +57,16 @@ _TABLE = {
 }
 _HIDDEN = {6, 9, 14, 18}
 _VERIFIED = {1, 2, 3}
+_CODES = {19: 21, 20: 0}          # gerisi numarayla aynı
 
 EFFECTS: dict[int, HwEffect] = {
-    i: HwEffect(i, n, lb, bool(s), bool(l), bool(c), bool(r), i in _HIDDEN, i in _VERIFIED)
+    i: HwEffect(i, n, lb, bool(s), bool(l), bool(c), bool(r), i in _HIDDEN, i in _VERIFIED, _CODES.get(i, i))
     for i, (n, lb, s, l, r, c) in _TABLE.items()
 }
+BY_CODE: dict[int, HwEffect] = {e.code: e for e in EFFECTS.values()}
 
 FIXED_ON = 1
+SELF_DEFINE = 19
 OFF = 20
 COLOR_MODE_CUSTOM = 0
 COLOR_MODE_RAINBOW = 7
@@ -68,3 +76,9 @@ LEVELS = 5            # parlaklık ve hız 0-4
 def name(effect_id: int) -> str:
     e = EFFECTS.get(effect_id)
     return e.name if e else f"#{effect_id}"
+
+
+def code_name(code: int) -> str:
+    """Ayar bloğundaki koddan ad (araçlar için)."""
+    e = BY_CODE.get(code)
+    return e.name if e else f"kod {code}"

@@ -147,15 +147,31 @@ def test_live_speed_change_does_not_jump():
 
 def test_update_keeps_animation_state():
     c = ctx()
-    tw = TYPES["twinkle"](density=2.0, seed=4)
+    tw = TYPES["twinkle"](count=80, seed=4)
     play(tw, c, seconds=1.0)
-    start = tw._start.copy()
+    of, ph = tw._of.copy(), tw._ph.copy()
+    assert (of >= 0).any()
     tw.update(params={"colors": ["#FFFFFF"]}, opacity=0.5)
-    assert (tw._start == start).all()           # yanan yıldızlar sönmedi
+    assert (tw._of == of).all() and (tw._ph == ph).all()     # yanan yıldızlar sönmedi
     rgb, a = tw.draw(1.05, c)
     check_frame(rgb, a)
     assert a.max() <= 0.5 + 1e-6
     assert (rgb[a > 0] == 1.0).all()            # yeni renk hemen geçerli
+
+
+def test_twinkle_live_settings_do_not_jump():
+    """Süre ve yıldız sayısı canlı değişince yanan yıldızlar olduğu yerden devam eder (eskiden faz = geçen süre / süre
+    olduğu için süre değişince bütün yıldızlar bir anda başka parlaklığa zıplıyordu)."""
+    c = ctx()
+    tw = TYPES["twinkle"](count=35, fade=1.4, seed=2)
+    tw.bind(c)
+    fps = 11.3
+    for i in range(30):
+        tw.draw(i / fps, c)
+    _, a0 = tw.draw(30 / fps, c)
+    tw.update(params={"fade": 4.0, "count": 6})
+    _, a1 = tw.draw(31 / fps, c)
+    assert a0.max() > 0.5 and np.abs(a1 - a0).max() < 0.1
 
 
 def test_mask_accepts_ids_groups_and_mixtures():
@@ -301,3 +317,25 @@ def test_filmstrip_and_thumbnail_are_deterministic():
     assert f1 == f2 and len(f1) == 10 and all(len(f) == 87 * 6 for f in f1)
     assert len(set(f1)) > 3                     # gerçekten oynuyor
     assert scenes.thumbnail(scenes.get("fire"), c) == scenes.thumbnail(scenes.get("fire"), ctx())
+
+
+def test_twinkle_star_count_and_old_density_records():
+    """"Sıklık" yerine "Yıldız sayısı": aynı anda yanan yıldız ortalaması bu sayıya yakın; eski kayıtlar çevrilir."""
+    from aula87.lighting.library import clean_layer
+    c = ctx()
+    for count in (5, 15, 40):
+        tw = TYPES["twinkle"](count=count, seed=7)
+        tw.bind(c)
+        lit = []
+        for i in range(int(11.3 * 20)):
+            _, a = tw.draw(i / 11.3, c)
+            if i > 11.3 * 3:
+                lit.append(int((tw._of >= 0).sum()))
+        assert abs(np.mean(lit) - count) <= max(1.5, 0.12 * count), (count, np.mean(lit))
+    old = {"colors": ["#FFFFFF"], "density": 0.15, "fade": 1.4}            # 1.0.1'in kaydı
+    assert TYPES["twinkle"].migrate(old) == {"colors": ["#FFFFFF"], "count": 15, "fade": 1.4}
+    assert TYPES["twinkle"](**old).p["count"] == 15
+    spec = clean_layer({"type": "twinkle", "params": dict(old, density=2.0, fade=5.0)})
+    assert spec["params"]["count"] == 79 and "density" not in spec["params"]   # 87 · 10 / 11
+    assert TYPES["twinkle"].migrate({"count": 9, "density": 1.0}) == {"count": 9, "density": 1.0}   # yeni kayıt
+    assert clean_layer({"type": "twinkle", "params": {"density": "bozuk"}})["params"]["count"] == 15

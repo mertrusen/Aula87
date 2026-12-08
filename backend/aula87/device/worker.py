@@ -149,6 +149,7 @@ class DeviceWorker(threading.Thread):
         self.source: FrameSource | None = None
         self.link = LinkMonitor(spacing)
         self.spacing = self.link.spacing
+        self._dev: Device | None = None   # açık bağlantı (aralık ayarı dışarıdan değişince güncellenir)
         self.packet_time = self.spacing   # ölçülen gerçek paket aralığı (uyku zamanlayıcısı biraz geç uyanır)
         self._pace_reset = False          # sahne değişti: kare aralığı baştan hesaplanacak
         self.connected = False            # dongle ya da kablolu klavye açık
@@ -181,6 +182,22 @@ class DeviceWorker(threading.Thread):
 
     def wake(self) -> None:
         self._wake.set()
+
+    def set_floor(self, lo: float) -> None:
+        """Paket aralığının alt sınırı (Ayarlar > Akıcılık). Hemen en hızlıdan başlar; kayıp olursa hat bekçisi aralığı
+        açar, sorunsuz akışta yine bu sınıra iner."""
+        lo = round(min(SPACING_MAX, max(0.005, float(lo))), 6)
+        link = self.link
+        link.lo = lo
+        link.ok_run = 0
+        link._set(lo)
+        self.spacing = link.spacing
+        dev = self._dev
+        if dev is not None:
+            dev.min_gap = self.spacing        # yazma anında okunur (tek float, kilit gerekmez)
+        log.info("paket aralığı alt sınırı %.2f ms", lo * 1000)
+        self._emit_link()
+        self.reset_pacing()
 
     def reset_pacing(self) -> None:
         """Sahne değişti: kare aralığı yeni sahnenin karelerinden hesaplanır (eski sahnenin uzun kareleri
@@ -270,7 +287,9 @@ class DeviceWorker(threading.Thread):
                 continue
             caps = wired.report_caps(path)
             if caps is None or not caps.ok:
-                log.warning("kablolu klavye: rapor biçimi bu protokole uymuyor (%s), hiçbir şey gönderilmedi", caps)
+                # F87'nin üç üretici kanalı var, yalnız biri bu protokolün (feature 520 B, ID 6): diğerleri normal
+                (log.warning if len(paths) == 1 else log.debug)(
+                    "kablolu klavye: rapor biçimi bu protokole uymuyor (%s), hiçbir şey gönderilmedi", caps)
                 self._wired_tries[path] = WIRED_TRIES
                 continue
             try:
@@ -299,6 +318,7 @@ class DeviceWorker(threading.Thread):
         return None
 
     def _disconnect(self, dev, reason: str) -> None:
+        self._dev = None
         log.info("bağlantı kapandı (%s): %d yazma, %d tanesi gecikmiş yazma yüzünden bekledi; sorgu %d, kayıp %d",
                  reason, dev.writes, dev.delayed, self.probes, self.probes_lost)
         try:
@@ -453,6 +473,7 @@ class DeviceWorker(threading.Thread):
             self._wait(until)
 
     def _loop(self, dev: Device) -> None:
+        self._dev = dev
         dev.min_gap = self.spacing
         sent_id = -1
         last_pkts: list[list[int]] | None = None

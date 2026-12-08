@@ -263,5 +263,5 @@ class WiredDevice:
     def read_settings(self) -> bytes:
         raise Unsupported("kablolu bağlantıda klavyenin ayarları okunamıyor (komutu bilinmiyor)")
 
-    def write_block(self, cmd: int, data: bytes, retries: int = 1) -> None:
+    def write_block(self, cmd: int, data: bytes, retries: int = 1, mode: int = 0) -> None:
         raise Unsupported("kablolu bağlantıda klavyenin ayarları yazılamıyor (komutu bilinmiyor)")

@@ -28,16 +28,21 @@ from typing import Any, Callable
 from pydantic import ValidationError
 
 from . import __version__, i18n
-from .config.store import Profile, Settings, SettingsStore
+from .config.store import Macro, Profile, Settings, SettingsStore
 from .debounce import Debounce
 from .device import models
 from .device.hardware import HardwareEffects
+from .device import hwmacro
+from .device.hwkeymap import KeymapPlan, KeymapWriter
+from .device.keytable import MACRO as HW_MACRO, KeyTable
 from .device.worker import DeviceWorker
 from .events import EventBus
+from .input import keymap as km
+from .input import macros as mc
 from .layout import Layout
 from .paths import resource
 from .lighting import scenes
-from .lighting.engine import PACKET_BUDGET, Engine, Scene
+from .lighting.engine import PACKET_BUDGET, SMOOTHNESS, Engine, Scene
 from .lighting.feed import KeyFeed
 from .lighting.layers import ALL, TYPES, Ctx, Layer, catalog, default_spec, create as create_layer
 from .lighting.library import LibraryError, SceneLibrary
@@ -48,7 +53,7 @@ log = logging.getLogger(__name__)
 
 # arayüzdeki ayar adı -> Settings alanı (doğrudan atanabilenler)
 SETTING_FIELDS = {"language": "language", "legends": "legends", "closeToTray": "close_to_tray",
-                  "profilesEnabled": "profiles_enabled"}
+                  "profilesEnabled": "profiles_enabled", "smoothness": "smoothness"}
 MAX_PROFILES = 50
 OWN_PROGRAMS = ("python.exe", "pythonw.exe", "aula87.exe", "msedgewebview2.exe")
 
@@ -57,6 +62,8 @@ SAVE_DELAY = 1.0      # ayarlar son değişiklikten bu kadar sonra diske yazıl�
 STREAM_STALE = 1.6    # bu kadar süre motor istatistiği gelmezse akış durmuş sayılır
 THUMB_DELAY = 0.4     # düzenleme durduktan bu kadar sonra küçük resimler yenilenir
 PREVIEW_BASE = "#0B0D12"   # efekt önizlemelerinde saydam efektlerin altındaki zemin
+LAYER_RGB = (255, 150, 20)  # Win katmanı açıkken atanmış tuşlar (amber; sahnenin geri kalanı kısılır)
+HOOK_CHECK = 5        # sn: kanca hâlâ tuş görüyor mu (Windows yavaş kancayı haber vermeden söker)
 
 
 def _fullness(frame_hex: str) -> int:
@@ -92,7 +99,8 @@ class NullWorker:
 
 class App:
     def __init__(self, worker: Any = None, store: SettingsStore | None = None, layout: Layout | None = None,
-                 keyboard: bool = True, programs: bool | None = None, audio: bool | None = None):
+                 keyboard: bool = True, programs: bool | None = None, audio: bool | None = None,
+                 hooks: bool | None = None):
         self.bus = EventBus()
         self.layout = layout or Layout.load()
         self.store = store or SettingsStore()
@@ -102,11 +110,27 @@ class App:
         # yazma taklidiyle oynar
         self.feed = KeyFeed(len(self.layout.keys))
         self.engine = Engine(self.layout, self.worker, self.bus, feed=self.feed)
+        self._apply_smoothness()
         self.preview_ctx = Ctx(self.layout)
         self.keyboard = None
         if keyboard:
             from .input.rawinput import RawKeyboard
-            self.keyboard = RawKeyboard(self._on_key, on_tick=self.feed.release_stale)
+            self.keyboard = RawKeyboard(self._on_key, on_tick=self._tick)
+        # tuş atamaları: kanca yalnızca gerçek uygulamada ve atama varken açılır. Klavyesiz geliştirme köprüsü ve
+        # testler hooks=False / keyboard=False ile hiç kurmaz: kullanıcının yazdığı tuşlara dokunmasınlar.
+        self.hooks_available = keyboard if hooks is None else hooks
+        self.remapper = km.Remapper()
+        self.hook = None
+        self._ticks = 0
+        self._hook_marks = (0, 0)
+        # makrolar: gönderim yalnızca gerçek uygulamada (köprü ve testlerde hiçbir tuş gönderilmez)
+        if self.hooks_available:
+            from .input.hook import send, send_text
+            self.player = mc.MacroPlayer(send, send_text, on_change=self._on_macros_changed)
+        else:
+            self.player = mc.MacroPlayer(lambda events: 0, lambda text: 0, on_change=self._on_macros_changed)
+        self._clean_macros()
+        self._clean_keymap()
         self.library = SceneLibrary(self.store.path.parent / "scenes.json")
         if self.library.get(self.settings.scene) is None:
             self.settings.scene = self.library.all()[0]["id"]
@@ -115,6 +139,11 @@ class App:
         self.hardware = HardwareEffects(self.worker, self.bus, cfg / "hw_colors.bin", resource("colors_template.bin"),
                                         cfg / "settings_block_backup.bin",
                                         on_change=lambda st: self._emit("hardware", st))
+        # klavyenin hafızasındaki tuş haritası ve makrolar (tek tuş atamalarının yazılabilenleri)
+        self.keytable = KeyTable.from_layout(self.layout)
+        self.hwkeymap = KeymapWriter(self.worker, self.bus, self.keytable, self.settings.keymap.written,
+                                     on_change=self._on_hwkeymap, on_written=self._on_keymap_written,
+                                     written_sig=self.settings.keymap.written_sig)
         self._lock = threading.RLock()          # sahne düzenleme + motor senkronu
         self._live: dict[str, Layer] = {}        # etkin sahnenin katman nesneleri (katman id -> nesne)
         self._thumbs: dict[str, str] = {}
@@ -154,15 +183,25 @@ class App:
             self.keyboard.start()
         self.worker.start()
         self._apply()
+        self.player.start()
+        self._apply_keymap()
         if self.watcher is not None:
             self.watcher.start()
 
     def stop(self) -> None:
+        if self.hook is not None:
+            h = self.hook
+            log.info("klavye kancası: %d çağrı, %d tuş, %d başka programdan, %d geç (en geç %d ms), en uzun geri "
+                     "çağırma %.2f ms", h.calls, h.seen, h.injected, h.late, h.max_lag, h.max_ms)
+            self.hook.stop()          # basılı hedefleri bırakır
+        self.player.stop()            # oynayan makrolar durur, bastıkları tuşlar bırakılır
         if self.watcher is not None:
             self.watcher.stop()
         self.engine.set_scene(None)
         self.hardware.flush()     # bekleyen donanım efekti yazması kaybolmasın
         self.hardware.wait_idle(3.0)
+        self.hwkeymap.flush()     # bekleyen tuş haritası da
+        self.hwkeymap.wait_idle(3.0)
         time.sleep(0.15)          # son "dur" klavyeye gitsin
         self.worker.stop()
         self.worker.join(2)
@@ -175,6 +214,305 @@ class App:
         i = self.engine.ctx.index.get(code)
         if i is not None:
             self.feed.push(i, down)
+
+    def _tick(self) -> None:
+        """Raw Input iş parçacığından saniyede bir."""
+        self.feed.release_stale()
+        self._ticks += 1
+        if self._ticks % HOOK_CHECK == 0:
+            self._check_hook()
+            self._sync_numlock()          # kanca bir Num Lock basışını kaçırmış olabilir (kilit ekranı, başka kanca)
+
+    # ---- tuş atamaları ---------------------------------------------------------------------------------
+    def _clean_keymap(self) -> None:
+        """Dosyadan gelen atamalarda geçersiz olanları at (elle düzenlenmiş ya da eski sürümden, silinmiş makro)."""
+        k = self.settings.keymap
+        ids = self._macro_ids()
+        for name, forbid in (("remap", ()), ("win_layer", km.WIN_KEYS)):
+            table = getattr(k, name)
+            ok = {}
+            for src, dst in table.items():
+                try:
+                    ok.update(km.clean({src: dst}, forbid=forbid, macros=ids))
+                except ValueError:
+                    log.warning("geçersiz tuş ataması atlandı: %s -> %s", src, dst)
+            if ok != table:
+                setattr(k, name, ok)
+
+    # ---- makrolar ------------------------------------------------------------------------------------
+    def _macro_ids(self) -> frozenset[str]:
+        return frozenset(m.id for m in self.settings.macros)
+
+    def _clean_macros(self) -> None:
+        """Dosyadan gelen makrolarda geçersiz adımı olanları at, oynatıcıya ver."""
+        ok: list[Macro] = []
+        seen: set[str] = set()
+        for m in self.settings.macros[:mc.MAX_MACROS]:
+            try:
+                steps = mc.clean_steps(m.steps)
+            except ValueError:
+                log.warning("geçersiz makro atlandı: %s", m.id)
+                continue
+            if m.id in seen:
+                continue
+            seen.add(m.id)
+            ok.append(m if steps == m.steps else m.model_copy(update={"steps": steps}))
+        if ok != self.settings.macros:
+            self.settings.macros = ok
+        self.player.update({m.id: {"mode": m.mode, "repeat": m.repeat, "steps": m.steps} for m in ok})
+
+    def macros_state(self) -> dict:
+        """keyboard: makro id -> {"on": klavyenin hafızasında (bir tuşa atanmış ve yazılıyor), "why": klavyeye neden
+        yazılamaz (None = yazılabilir)}."""
+        hw, _ = self._keymap_split()
+        on = set(self._macro_targets(hw))
+        return {"macros": [m.model_dump() for m in self.settings.macros], "available": self.hooks_available,
+                "running": self.player.running,
+                "keyboard": {mid: {"on": mid in on, "why": hwmacro.why_not(spec)}
+                             for mid, spec in self._macro_specs().items()}}
+
+    def save_macro(self, data: dict) -> dict:
+        """Makroyu kaydet: id yoksa yeni makro. Kaydedilen makroyu döndürür."""
+        if not isinstance(data, dict):
+            raise ValueError("geçersiz makro")
+        macros = list(self.settings.macros)
+        mid = str(data.get("id") or "")
+        old = next((m for m in macros if m.id == mid), None) if mid else None
+        if mid and old is None:
+            raise ValueError("makro bulunamadı")
+        if old is None:
+            if len(macros) >= mc.MAX_MACROS:
+                raise ValueError(f"en fazla {mc.MAX_MACROS} makro olabilir")
+            ids = self._macro_ids()
+            mid = next(f"m{i}" for i in range(1, mc.MAX_MACROS * 2 + 2) if f"m{i}" not in ids)
+        base = old.model_dump() if old is not None else {"id": mid}
+        for key in ("name", "mode", "repeat", "steps"):
+            if key in data:
+                base[key] = data[key]
+        base["id"] = mid
+        base["steps"] = mc.clean_steps(base.get("steps", []))
+        base["name"] = str(base.get("name") or "").strip()[:60]
+        if not base["name"]:
+            pattern = i18n.tr("Makro {n}", i18n.resolve(self.settings.language))
+            names = {m.name for m in macros}
+            base["name"] = next(pattern.replace("{n}", str(n)) for n in range(1, len(macros) + 2)
+                                if pattern.replace("{n}", str(n)) not in names)
+        try:
+            macro = Macro.model_validate(base)
+        except ValidationError:
+            raise ValueError("geçersiz makro ayarı") from None
+        if old is None:
+            macros.append(macro)
+        else:
+            macros[macros.index(old)] = macro
+        self.settings.macros = macros
+        self._macros_changed()
+        self._apply_keymap()                     # klavyedeki makro da değişsin
+        self._emit("keymap", self.keymap_state())
+        return macro.model_dump()
+
+    def delete_macro(self, mid: str) -> dict:
+        """Makroyu sil; ona atanmış tuşlar da serbest kalır."""
+        macros = [m for m in self.settings.macros if m.id != mid]
+        if len(macros) == len(self.settings.macros):
+            raise ValueError("makro bulunamadı")
+        self.settings.macros = macros
+        self._clean_keymap()
+        self._macros_changed()
+        self._apply_keymap()
+        self._emit("keymap", self.keymap_state())
+        return self.macros_state()
+
+    def play_macro(self, mid: str) -> bool:
+        """Arayüzdeki "Dene": makroyu bir tur oynatır (öndeki pencereye yazar)."""
+        if not self.hooks_available:
+            raise ValueError("önizlemede makro oynatılmaz")
+        return self.player.play(mid)
+
+    def stop_macros(self) -> dict:
+        self.player.stop_all()
+        return self.macros_state()
+
+    def _macros_changed(self) -> None:
+        ms = self.settings.macros
+        self.player.update({m.id: {"mode": m.mode, "repeat": m.repeat, "steps": m.steps} for m in ms})
+        self.save_soon()
+        self._emit("macros", self.macros_state())
+
+    def _on_macros_changed(self) -> None:
+        """Oynatıcıdan: bir makro başladı ya da bitti."""
+        if hasattr(self, "_listeners"):
+            self._emit("macros", self.macros_state())
+
+    def keymap_state(self) -> dict:
+        k = self.settings.keymap
+        h = self.hook
+        active = bool(h is not None and h.running and not h.paused)
+        hw, _ = self._keymap_split()
+        st = self.hwkeymap.state()
+        return {"enabled": k.enabled, "remap": dict(k.remap), "winLayer": dict(k.win_layer),
+                "available": self.hooks_available, "active": active,
+                "error": h.error if h is not None else None,
+                "onKeyboard": k.on_keyboard,
+                "keyboard": {"keys": sorted(hw), "pending": st["pending"], "error": st["error"],
+                             "supported": st["supported"], "offline": st["offline"]},
+                "stats": {"mapped": h.mapped if h else 0, "blocked": h.blocked if h else 0,
+                          "slow": h.slow if h else 0, "maxMs": round(h.max_ms, 2) if h else 0.0}}
+
+    def _macro_specs(self) -> dict[str, dict]:
+        return {m.id: {"name": m.name, "mode": m.mode, "repeat": m.repeat, "steps": m.steps}
+                for m in self.settings.macros}
+
+    @staticmethod
+    def _macro_targets(mapping: dict[str, str]) -> list[str]:
+        """Atamaların hedef aldığı makrolar (sırası kararlı: makro bloğu her seferinde aynı çıksın)."""
+        return sorted({d[len(HW_MACRO):] for d in mapping.values() if d.startswith(HW_MACRO)})
+
+    def _keymap_split(self) -> tuple[dict[str, str], dict[str, str]]:
+        """(klavyeye yazılacak tek tuş atamaları, yazılımda kalanlar). Klavyeye yazma kapalıysa ya da atamalar
+        kapatıldıysa (acil kapatma dahil) klavyeye hiçbir şey."""
+        k = self.settings.keymap
+        if not (k.on_keyboard and k.enabled):
+            return {}, dict(k.remap)
+        specs = self._macro_specs()
+        _, slots = hwmacro.plan(specs, self._macro_targets(k.remap))
+        macro_keys = {mid: hwmacro.convert(specs[mid]).keys for mid in slots}
+        # Num Lock katmanındaki tuşlar ve Win+End'in End'i yazılımda kalır (kanca onları kimliğinden tanımalı)
+        layer = set(k.win_layer) | ({km.TOGGLE_KEY} if self.numlock_used() else set())
+        return self.keytable.split(k.remap, layer, macro_keys)
+
+    def _keymap_plan(self, hw: dict[str, str]) -> KeymapPlan:
+        """Klavyeye yazılacak tablo + makro bloğu (yalnız klavyedeki atamaların makroları)."""
+        block, slots = hwmacro.plan(self._macro_specs(), self._macro_targets(hw))
+        return KeymapPlan(dict(hw), self.keytable.build(hw, slots), block)
+
+    def _on_hwkeymap(self) -> None:
+        if hasattr(self, "_listeners"):
+            self._emit("keymap", self.keymap_state())
+
+    def _on_keymap_written(self, mapping: dict[str, str]) -> None:
+        """Klavyeye yazıldı (worker iş parçacığından): klavyede ne olduğu kaydedilsin."""
+        self.settings.keymap.written = self.hwkeymap.written
+        self.settings.keymap.written_sig = self.hwkeymap.written_sig
+        self.save_soon()
+
+    def set_keymap(self, changes: dict) -> dict:
+        k = self.settings.keymap
+        new = k.model_copy(deep=True)
+        for key, value in changes.items():
+            if key == "enabled":
+                new.enabled = bool(value)
+            elif key == "onKeyboard":
+                new.on_keyboard = bool(value)
+            elif key == "remap":
+                new.remap = km.clean(value, macros=self._macro_ids())
+            elif key == "winLayer":
+                new.win_layer = km.clean(value, forbid=km.WIN_KEYS, macros=self._macro_ids())
+            else:
+                raise ValueError(f"bilinmeyen ayar: {key}")
+        new.written = self.hwkeymap.written      # klavyede ne olduğunu yazıcı bilir (bu arada yazılmış olabilir)
+        new.written_sig = self.hwkeymap.written_sig
+        self.settings.keymap = new
+        self.save_soon()
+        self._apply_keymap()
+        state = self.keymap_state()
+        self._emit("keymap", state)
+        self._emit("macros", self.macros_state())     # makroların "klavyede" işareti
+        return state
+
+    def _apply_keymap(self) -> None:
+        k = self.settings.keymap
+        hw, soft = self._keymap_split()
+        # klavyeye yazılanlar kancada olmaz: klavye zaten değiştirilmiş tuşu gönderiyor
+        toggle = self.numlock_used()
+        self.remapper.update(soft, k.win_layer, toggle)
+        if k.on_keyboard and k.enabled and (hw or self.hwkeymap.written is not None):
+            self.hwkeymap.set(self._keymap_plan(hw))
+        else:
+            # yazma kapatıldı ya da atamalar kapandı: klavye fabrika tablosuna döner. Aula87 hiç yazmadıysa ve
+            # yazılacak atama yoksa dokunulmaz (resmi uygulamayla yazılanlar boş yere silinmesin).
+            self.hwkeymap.clear()
+        want = self.hooks_available and k.enabled and bool(soft or toggle)
+        if want:
+            if self.hook is None:
+                from .input.hook import KeyHook
+                self.hook = KeyHook(self.remapper, on_layer=self._on_layer, on_panic=self._on_panic,
+                                    on_macro=self.player.trigger, on_key=self._hook_key)
+            if not self.hook.running or self.hook.paused:
+                self.hook.stop()
+                self.hook.start()
+            self.hook.refresh_layer()     # katman değişmiş olabilir: yanan tuşlar da değişsin
+            if self.keyboard is not None:
+                # Aula87 penceresi öndeyken Raw Input kancayı susturuyor: o sırada kayıt kalkar (rawinput.py)
+                self.keyboard.set_yield(True)
+        elif self.hook is not None:
+            self.hook.stop()
+            if self.keyboard is not None:
+                self.keyboard.set_yield(False)
+            self.engine.overlay = None
+            self.player.stop_all()        # aç/kapat kipindeki makro atamalar kapanınca da sürmesin
+
+    def numlock_used(self) -> bool:
+        """Win+End (Num Lock) gerekli mi: Num Lock katmanı var ya da bir atama (klavyedeki dahil) veya atanmış bir
+        makro Num rakamı/noktası gönderiyor (F87'de Num Lock tuşu yok, kapalıyken bunlar ok gibi çalışır)."""
+        k = self.settings.keymap
+        if not k.enabled:
+            return False
+        if k.win_layer:
+            return True
+        targets = set(k.remap.values())
+        if targets & km.NUMLOCK_TARGETS:
+            return True
+        macros = {d[len(HW_MACRO):] for d in targets if d.startswith(HW_MACRO)}
+        return any(s.get("key") in km.NUMLOCK_TARGETS
+                   for m in self.settings.macros if m.id in macros for s in m.steps)
+
+    def _sync_numlock(self) -> None:
+        """Kancanın bildiği Num Lock'u Windows'unkiyle eşitle (köprü ve testlerde kanca yok)."""
+        h = self.hook
+        if h is None or not h.running:
+            return
+        try:
+            from .input.hook import numlock_on
+            h.sync_numlock(numlock_on())
+        except Exception:
+            log.exception("Num Lock durumu okunamadı")
+
+    def _hook_key(self, code: str, down: bool) -> None:
+        """Kanca iş parçacığından: Raw Input duraklarken (Aula87 penceresi önde) tuşa tepki efektleri kancadan."""
+        kb = self.keyboard
+        if kb is not None and kb.paused:
+            self._on_key(code, down)
+
+    def _on_layer(self, active: bool) -> None:
+        """Kanca iş parçacığından: Num Lock açıkken katmandaki tuşlar amber yanar. Kalıcı bir durum olduğu için sahne
+        kısılmaz (F87'de Num Lock ışığı yok: bu onun yerine)."""
+        if active:
+            index = self.engine.ctx.index
+            self.engine.overlay = ([index[c] for c in self.settings.keymap.win_layer if c in index], LAYER_RGB, False)
+        else:
+            self.engine.overlay = None
+
+    def _on_panic(self) -> None:
+        self.player.stop_all()
+        self.set_keymap({"enabled": False})
+
+    def _check_hook(self) -> None:
+        """Klavyeden tuş geliyor ama kanca hiçbirini görmüyorsa Windows onu sökmüştür: yeniden kur."""
+        from .input.rawinput import own_foreground
+        h, kb = self.hook, self.keyboard
+        if h is None or kb is None or not h.running or h.paused or kb.paused or own_foreground():
+            # kendi penceremiz öndeyken Raw Input duraklıyor; sayaçlar karşılaştırılamaz
+            self._hook_marks = (kb.events if kb else 0, h.seen if h else 0)
+            return
+        raw, seen = kb.events, h.seen
+        if raw - self._hook_marks[0] >= 4 and seen == self._hook_marks[1]:
+            log.warning("klavye kancası tuş görmüyor (Windows sökmüş ya da yönetici penceresi önde): yeniden kuruluyor "
+                        "(çağrı %d, başka programdan %d, geç %d, en geç %d ms)", h.calls, h.injected, h.late, h.max_lag)
+            h.stop()
+            h.start()
+            seen = h.seen
+        self._hook_marks = (raw, seen)
 
     # ---- dinleyiciler ----------------------------------------------------------------------------
     def listen(self, fn: Listener) -> None:
@@ -211,7 +549,7 @@ class App:
     def settings_state(self) -> dict:
         s = self.settings
         return {"language": s.language, "legends": s.legends, "closeToTray": s.close_to_tray,
-                "startWithWindows": autostart.is_enabled(), "autostartAvailable": autostart.available(),
+                "smoothness": s.smoothness, "startWithWindows": autostart.is_enabled(), "autostartAvailable": autostart.available(),
                 "profilesEnabled": s.profiles_enabled, "profiles": [p.model_dump() for p in s.profiles],
                 "system": {"language": syslocale.ui_language(), "legends": syslocale.keyboard_legends()}}
 
@@ -245,7 +583,8 @@ class App:
     def snapshot(self) -> dict:
         return {"version": __version__, "device": self.device_state(), "link": self.link_state(),
                 "stream": self.stream_state(), "lighting": self.lighting_state(), "presets": self.presets(),
-                "catalog": self._catalog, "hardware": self.hardware.state(), "settings": self.settings_state()}
+                "catalog": self._catalog, "hardware": self.hardware.state(), "settings": self.settings_state(),
+                "keymap": self.keymap_state(), "macros": self.macros_state()}
 
     # ---- ayarlar ve profiller -------------------------------------------------------------------------
     def set_settings(self, changes: dict) -> dict:
@@ -266,9 +605,18 @@ class App:
         self.save_soon()
         if "profiles" in changes or "profilesEnabled" in changes:
             self._update_profile()
+        if "smoothness" in changes:
+            self._apply_smoothness()
         state = self.settings_state()
         self._emit("settings", state)
         return state
+
+    def _apply_smoothness(self) -> None:
+        """Ayarlar > Akıcılık: paket aralığının alt sınırı ve kare başına paket."""
+        floor, budget = SMOOTHNESS[self.settings.smoothness]
+        self.engine.set_budget(budget)
+        if hasattr(self.worker, "set_floor"):
+            self.worker.set_floor(floor)
 
     @staticmethod
     def _clean_profiles(value) -> list[Profile]:
@@ -330,6 +678,24 @@ class App:
     def set_hardware(self, changes: dict) -> dict:
         """Donanım efektini değiştirir. Klavyede görünsün diye yazılım ışığı kapanır (sahne seçince geri gelir)."""
         state = self.hardware.set(changes)
+        if self.settings.lighting_enabled:
+            self.set_enabled(False)
+        return state
+
+    def save_hardware_keys(self) -> dict:
+        """Kendi deseni: klavyede oynayan sahnenin şu anki görüntüsünü (yazılım ışığı kapalıysa seçili sahnenin
+        küçük resmini) tuş tuş klavyenin hafızasına yazar; uygulama kapalıyken de kalır. Klavyede görünsün diye
+        yazılım ışığı kapanır."""
+        with self._lock:
+            frame = self.engine.snapshot()
+            if frame is None:
+                spec = self.library.get(self.active_scene)
+                if spec is None:
+                    raise ValueError("sahne bulunamadı")
+                raw = bytes.fromhex(scenes.thumbnail(spec, self.preview_ctx))
+                frame = [raw[i:i + 3] for i in range(0, len(raw), 3)]
+            keys = self.engine.led_bytes(frame)
+        state = self.hardware.save_keys(keys)
         if self.settings.lighting_enabled:
             self.set_enabled(False)
         return state

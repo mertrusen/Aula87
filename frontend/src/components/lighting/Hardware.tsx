@@ -18,6 +18,34 @@ import { ColorField, ParamRow } from './fields'
 
 const LEVELS = ['0', '1', '2', '3', '4'] as const
 const levelOptions = LEVELS.map((v) => ({ value: v, label: String(Number(v) + 1) }))
+/** resmi uygulamadaki Self-define: tuş tuş renkler klavyenin hafızasında */
+const SELF_DEFINE = 19
+
+/** Kendi deseni: sahnenin görüntüsünü tuş tuş klavyenin hafızasına kaydet */
+function SelfDefine() {
+  const preset = useApp((s) => s.presets.find((p) => p.id === s.lighting.preset))
+  const software = useApp((s) => s.lighting.enabled)
+  const pending = useApp((s) => s.hardware.pending)
+  const name = preset ? tx(preset.name) : '—'
+  return (
+    <Section title={t('Tuş renkleri')}>
+      <p className="text-xs leading-[16px] text-muted">
+        {software
+          ? t('Klavyede oynayan sahnenin şu anki görüntüsü tuş tuş klavyenin hafızasına kaydedilir. Hareketli sahnelerde o anın karesi kalır.')
+          : t('Seçili sahnenin görüntüsü tuş tuş klavyenin hafızasına kaydedilir.')}
+      </p>
+      <div className="mt-3 flex items-center gap-2">
+        <Button primary icon={CpuIcon} disabled={pending} onClick={() => void actions.saveHardwareKeys()}>
+          {t('Sahneyi klavyeye kaydet')}
+        </Button>
+        <span className="min-w-0 truncate text-xs text-dim">{name}</span>
+      </div>
+      <p className="mt-3 text-xs leading-[16px] text-faint">
+        {t('Kaydedince yazılım ışığı kapanır: klavye kaydedilen renklerle yanar, Aula87 kapalıyken de.')}
+      </p>
+    </Section>
+  )
+}
 
 function useActiveEffect(): HwEffect | undefined {
   return useApp((s) => s.hardware.effects.find((e) => e.id === s.hardware.effect))
@@ -192,6 +220,7 @@ export function HardwareInspector() {
           {s.colorful && <p className="mt-1.5 text-xs leading-[16px] text-muted">{t('Renkli modda renkleri klavye kendisi seçer.')}</p>}
         </Section>
       )}
+      {e?.id === SELF_DEFINE && supported && <SelfDefine />}
       {e && supported && !(e.brightness || e.speed || e.color || e.colorful) && (
         <Section title={t('Ayarlar')}>
           <p className="text-xs leading-[16px] text-muted">{t('Bu efektin ayarı yok.')}</p>
