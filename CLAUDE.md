@@ -44,7 +44,7 @@ AULA F87 klavye (resmi F87 Pro uygulamasıyla çalışıyor), 2.4 GHz dongle ile
 - [x] Dongle kanalı bulundu, model ID `0x0B`
 - [x] Tek renk çalışıyor (sürekli gönderilince sabit)
 - [x] Tuş tuş renk (mod `0x10`, sürekli gönderim, gönderilmeyen tuşlar söner)
-- [x] Yan barlar / yön tuşu üstü şerit: kabloda kullanılmayan bütün LED yuvaları denendi, hiçbiri onları yakmıyor; klavyenin kendi denetiminde, Aula87'den yönetilemez (2026-12-08, PROTOCOL.md). Açık soru: yan barlar tuşlarla birlikte mi yanıyor (`wired_led_probe.py --split`)
+- [x] Yan barlar / yön tuşu üstü şerit: kabloda kullanılmayan bütün LED yuvaları denendi, hiçbiri onları yakmıyor; kablolu canlı akış boyunca yan barlar sönük, ok üstü şerit kendi efektinde; klavyenin kendi denetiminde, Aula87'den yönetilemez (2026-12-08, PROTOCOL.md)
 - [x] Efekt seçimi, kalıcı sabit renk, parlaklık, hız (0x44 / 0x04 / 0x09 blokları)
 - [ ] Renk bloğunun geri kalanı (PROTOCOL.md "Bilinmeyen")
 - [x] Uygulama mimarisi (plan onaylandı)
@@ -61,7 +61,7 @@ AULA F87 klavye (resmi F87 Pro uygulamasıyla çalışıyor), 2.4 GHz dongle ile
   - klavyede tuş seçimi: tıkla, kutu, Alt ile çıkar
 - [x] M3 (2026-12-04): donanım efekt paneli (Aydınlatma > Klavye: efekt, renk, parlaklık, hız; uygulama kapalıyken klavye bunu oynatır), programa göre sahne (Profiller), Ayarlar sayfası
 - [x] Gece işleri (2026-12-04): sese tepki (ekolayzır, ses nabzı), Türkçe/İngilizce arayüz, tuş harfleri (ABD / ABD + Türkçe Q / Türkçe F / otomatik), kablolu bağlantı (yalnız tuş tuş ışık, denenmedi), tepside bellek bırakma (tepside ~40 MB, pencere açıkken ~245 MB), README (EN/TR, `docs/` görselleri)
-- [x] M6 paketleme: `.\tools\build_exe.ps1` (PyInstaller onedir, zip ~32 MB), temiz profilde ilk açılış denendi; GitHub sürümleri v1.0.0, v1.0.1 (yeni sürüm: `__init__.py`'de `__version__`, `build_exe.ps1`, `gh release create`)
+- [x] M6 paketleme: `.\tools\build_exe.ps1` (PyInstaller onedir, zip ~32 MB), temiz profilde ilk açılış denendi; GitHub sürümleri v1.0.0, v1.0.1, v1.1.0 (yeni sürüm: `__init__.py`'de `__version__`, `build_exe.ps1`, `gh release create`)
 - [x] v1.0.1: "Efektler" sekmesi kalktı (kullanıcı sahne ile efekti karıştırdı). Efekt kütüphanesi katmanlardaki "Efekt ekle" düğmesinde (`lighting/EffectPicker.tsx`), tek tıkla seçili katmanın üstüne ekler
 - [x] M4 yazılım tarafı (2026-12-04, yerelde, sürüme girmedi): Tuş Atama sayfası, Win katmanı (sağ blok numpad), tek tuş değiştirme/kapama, F13–F24 ve medya hedefleri, acil kapatma Ctrl+Alt+Shift+Pause. Öz-test 7/7, geri çağırma ≤0.25 ms. Hazır sahnelerde Ekolayzır 2. sıraya alındı, Genel Bakış şeridine kaydırma okları eklendi.
 - [x] M5 yazılım makroları (2026-12-04, yerelde, sürüme girmedi): Makrolar sayfası (kaydedici, kısayol ekle, bekleme, metin, özel tuş, adım düzenleme, deneme alanı), Tuş Atama'da makro hedefi (tuşta şimşek işareti). 276 test, öz-test 9/9.
@@ -73,5 +73,6 @@ AULA F87 klavye (resmi F87 Pro uygulamasıyla çalışıyor), 2.4 GHz dongle ile
 - [x] Win katmanı Aula87 penceresi öndeyken çalışmıyordu (Raw Input + kanca tuzağı), düzeltildi; numpad okları ↑ 0, → Enter (2026-12-04, yerelde).
 - [x] Akıcılık ayarı (2026-12-04, yerelde): Ayarlar > Işık akışı, 5 kademe, canlı kare/sn, renk, aralık, kayıp. Varsayılan değişmedi (Dengeli). 334 test.
 - [x] Kablolu bağlantı F87 Pro'da doğrulandı (2026-12-08): model sorusu, 87 tuş tuş tuş ışık, ~14.5 kare/sn (rapor ~67 ms).
-- [x] 1.1 hazırlığı (2026-12-08): "Klavyeye yaz" varsayılan açık + eski ayarlar için bir kerelik çevirme, uygulama kapanınca atamalar klavyede kalır; README'ye tuş atama ve makro görselleri.
+- [x] v1.1.0 yayınlandı (2026-12-08): "yerelde" yazan her şey (tuş atama, makrolar, klavyeye yazma, kendi deseni, akıcılık, Num Lock katmanı) bu sürümde. "Klavyeye yaz" varsayılan açık + eski ayarlar için bir kerelik çevirme, uygulama kapanınca atamalar klavyede kalır. 336 test.
+- [ ] Kablodan tuş atama / makro / ayar yazma: kablolu karşılıkları bilinmiyor (resmi uygulamayla kablolu USB kaydı gerekir). Şimdilik klavye bir kez dongle'la bağlanınca yazılıyor, klavyenin hafızasında olduğu için kabloda da çalışıyor.
 - [x] Katman artık "Num Lock açıkken": Win + End Num Lock'u açıp kapatır, açıkken sağ blok numpad ve amber yanar (kullanıcının isteği, 2026-12-04, yerelde). 321 test, öz-test 14/14.
