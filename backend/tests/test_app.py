@@ -56,8 +56,14 @@ def test_scene_switch_and_disable(tmp_path):
     assert app.engine.active
     st = app.set_scene("edit")
     assert st["preset"] == "edit" and ("lighting", st) in seen
+    resumed = []
+    app.hardware.resume = lambda: resumed.append(1)   # kabloda ayar bloğu yeniden yazılır (test_wired)
     app.set_enabled(False)
     assert not app.engine.active                      # klavye kendi efektine döner
+    assert resumed == [1]
+    app.set_brightness(0.5)
+    app.set_enabled(False)
+    assert resumed == [1]                             # akış zaten durmuşken bir daha yazılmaz
     assert app.frame() == {"colors": None, "live": True}
     with pytest.raises(ValueError):
         app.set_scene("yok")

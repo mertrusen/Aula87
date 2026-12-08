@@ -360,6 +360,29 @@ def test_hardware_effects_over_the_cable_but_not_self_define(tmp_path):
     assert hw.state()["keysNote"] is None
 
 
+def test_stream_stop_restarts_keyboard_effect_over_the_cable_only(tmp_path):
+    """Kabloda akış durunca klavye kendi efektine dönmüyor: ayar bloğu aynen yeniden yazılır. Alıcıda hiçbir şey."""
+    from test_hardware import TEMPLATE, SyncWorker
+    bus = EventBus()
+    fake = FakeFeatureHid()
+    hw = HardwareEffects(SyncWorker(wired_dev(fake)), bus, tmp_path / "c.bin", TEMPLATE, tmp_path / "b.bin",
+                         delay=60)
+    hw.resume()
+    assert fake.sent == []                                              # bağlı değil: yazma yok
+    bus.emit("device.connected", {"model": 0x0B, "awake": True, "link": "wired"})
+    n = len(fake.sent)
+    hw.resume()
+    sent = fake.sent[n:]
+    assert [s[1][1] for s in sent] == [WD.CMD_SETTINGS_READ, 0x04]
+    assert sent[-1][1][8:8 + WD.SETTINGS_LEN] == SETTINGS                # değişmeden, aynen
+    assert not hw.state()["pending"]
+    bus.emit("device.disconnected", {"reason": "kablo"})
+    bus.emit("device.connected", {"model": 0x0B, "awake": True, "link": "dongle"})
+    n = len(fake.sent)
+    hw.resume()
+    assert fake.sent[n:] == [] and not hw.pending()
+
+
 def test_raw_input_counts_both_links():
     assert accepts(r"\\?\HID#VID_3554&PID_FA09&MI_00#a&1#{x}\KBD", KEYBOARDS)
     assert accepts(r"\\?\hid#vid_258a&pid_010c&mi_00#7&2#{x}\kbd", KEYBOARDS)

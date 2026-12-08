@@ -9,6 +9,7 @@ import webview
 from .. import __version__
 from ..paths import local_dir, resource
 from .api import Api, UiPusher, emit_script
+from .webcache import drop_stale_cache
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +26,11 @@ DWMWA_CAPTION_COLOR = 35
 DWMWA_TEXT_COLOR = 36
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 DWMWA_SYSTEMBACKDROP_TYPE = 38
+
+
+def storage_dir():
+    """WebView2'nin kalıcı klasörü (yerel depolama, önbellek)."""
+    return local_dir() / "webview"
 
 
 def _colorref(hex_color: str) -> int:
@@ -86,6 +92,7 @@ class MainWindow:
             index = resource("ui_dist", "index.html")
             if not index.exists():
                 raise FileNotFoundError(f"arayüz derlenmemiş ({index}). Çalıştır: cd frontend; npm run build")
+            drop_stale_cache(storage_dir(), index)    # yoksa WebView2 eski paketi önbellekten açabiliyor
             url = str(index)
         set_app_id()
         self.api = Api(app, on_ready=self._on_ui_ready)
@@ -176,7 +183,7 @@ def run(win: MainWindow) -> None:
         gui="edgechromium",
         debug=win.dev,
         private_mode=False,
-        storage_path=str(local_dir() / "webview"),
+        storage_path=str(storage_dir()),
         user_agent=USER_AGENT,
         icon=str(resource("icons", "aula87.ico")),
     )

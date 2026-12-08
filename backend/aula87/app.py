@@ -198,6 +198,7 @@ class App:
         if self.watcher is not None:
             self.watcher.stop()
         self.engine.set_scene(None)
+        self.hardware.resume()    # kabloda klavye kendi efektine dönsün
         self.hardware.flush()     # bekleyen donanım efekti yazması kaybolmasın
         self.hardware.wait_idle(3.0)
         self.hwkeymap.flush()     # bekleyen tuş haritası da
@@ -737,8 +738,11 @@ class App:
                 self.engine.set_scene(Scene(tuple(self._live.values()), s.brightness))
             else:
                 self._live = {}
+                was_streaming = self.engine.active
                 self.engine.set_scene(None)   # klavye kendi donanım efektine döner
                 self._set_stream_idle()
+                if was_streaming:
+                    self.hardware.resume()    # kabloda kendiliğinden dönmüyor
 
     def _sync_live(self) -> None:
         """Etkin sahnenin katmanları eklendi/çıktı/sırası değişti: var olan nesneler kaldığı yerden sürer."""

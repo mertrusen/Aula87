@@ -22,7 +22,7 @@ usage `0x0001`, **feature report ID 6, 520 byte** (ID dahil).
 | İş | Rapor | Not |
 |---|---|---|
 | Model sor | `06 82 01 00 01 00 06 00 …` (520 B) gönder, sonra `get_feature_report(6, 520)` | Cevap `06 82 …`, byte 8–13 dongle'daki Psd ile aynı biçim, model = byte 13 |
-| Tuş tuş renk | `[1]=08 [4]=01 [6..7]=017A` (378 = 126 LED × 3), RGB `8 + 3·LED`'den | Tek rapor = tam kare, toplam yok. Akış kesilince klavye kendi efektine döner, ~150 ms'de bir tekrar gerekiyor |
+| Tuş tuş renk | `[1]=08 [4]=01 [6..7]=017A` (378 = 126 LED × 3), RGB `8 + 3·LED`'den | Tek rapor = tam kare, toplam yok. Akış kesilince klavye kendi efektine **dönmüyor**, tuşlar sönük kalıyor (aşağıda) |
 | Tuş haritası yaz | `06 03 00 00 01 00 00 02` + 512 B | Alıcının `0x01` bloğu, byte byte aynı (Default katman) |
 | Makro yaz | `06 05 00 00 01 00 LL LL` + blok | Alıcının `0x03` bloğu; LL LL bloğun gerçek boyu (küçük uçlu), gerisi sıfır |
 | Ayar bloğunu oku | `06 84 00 00 01 00 80 00` gönder, sonra `get_feature_report(6, 520)` | Cevap 136 B: aynı 8 byte + 128 B ayar bloğu (alıcının `0x44`'ü) |
@@ -65,6 +65,14 @@ parlaklığı ve rengi değiştirildi, sonra atamalar geri alındı.
   (`tools/hw_keymap_probe.py --wired --macro 120 ScrollLock CapsLock=Escape`): Caps Lock'a her basış Esc olarak
   geldi (hiç Caps Lock gelmedi), Scroll Lock'taki makroyu klavye kendisi oynattı (1000 ms bekleme 1001 ms ölçüldü);
   sonra fabrika tablosu geri yazıldı. Ayar bloğu kablodan okundu, aynen geri yazıldı (67 ms), geri okununca birebir.
+
+### Akış durunca kendi efektine dönüş (2026-12-08)
+- Kabloda tuş tuş akış kesilince (yazılım ışığı kapandı, "Klavyede göster", uygulama kapandı) klavye kendi
+  efektine dönmedi: Yıldızlar seçiliyken tuşlar sönük kaldı (kullanıcı gördü). OpenRGB'nin "kendisi döner" notu
+  bu klavyede tutmuyor. Alıcıda böyle değil, orada akış kesilince klavye kendisi döner.
+- Çözüm: ayar bloğu okunup **aynen** yeniden yazılıyor (`0x84` + `0x04`, bilinen komutlar), klavye seçili efekti
+  yeniden başlatıyor. Klavyede doğrulandı: Sabit seçip "Klavyede göster"e basınca klavye tek renk yandı.
+  Aula87'de `HardwareEffects.resume`: yalnız kabloda, akış gerçekten durunca (`App._apply`) ve kapanışta.
 
 ### Yan barlar ve ok tuşlarının üstündeki şerit
 - Kullanılmayan LED yuvaları (0–125 arasında 87 tuş dışındakiler) kabloda tek tek yakıldı: sol ve sağ yan bar

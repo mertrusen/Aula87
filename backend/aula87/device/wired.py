@@ -6,7 +6,8 @@ Kaynak: OpenRGB MR 3062 ("Sinowealth 010C", AULA F99/F75 kablolu). F87'de doğru
 - Tanıma (salt okuma): `06 82 01 00 01 00 06` gönderilir, aynı rapor geri okunur. [8..13] = Psd (resmi uygulamanın
   KB.ini'sindeki `Psd` satırı), [13] = model ID.
 - Tuş tuş renk: [1]=0x08 [4]=0x01 [6..7]=0x017A (378 = 126 LED × 3), renk [8 + 3·LED] = R G B. Bütün klavye tek
-  raporda: renk sınırı yok, paket kaybı yok. Rapor kesilirse klavye ~1 sn içinde kendi efektine döner.
+  raporda: renk sınırı yok, paket kaybı yok. Rapor kesilince klavye kendi efektine dönmüyor, tuşlar sönük kalıyor:
+  ayar bloğu aynen yeniden yazılınca döner (`HardwareEffects.resume`, PROTOCOL.md).
 - Kalıcı bloklar (resmi uygulamanın kablolu USB kaydı, 2026-12-08): tuş haritası, makro, ayar ve renk blokları
   alıcıdakiyle byte byte aynı, yalnız zarf farklı. Bütün blok tek raporda: [1] kablolu komut, [4] 0x01, [6..7] veri
   uzunluğu (küçük uçlu), veri [8]'den, gerisi sıfır. Alıcının komutu -> kablonun komutu: 0x01 tuş haritası -> 0x03,

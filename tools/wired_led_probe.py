@@ -4,7 +4,8 @@
     .\\.venv\\Scripts\\python.exe tools\\wired_led_probe.py 60 --walk 102-125  # numaraları tek tek yakar (2 sn)
 
 Yalnızca uygulamanın kablolu akışta zaten kullandığı tuş tuş renk raporu gönderilir (wired.direct_report); önce
-rapor biçimi ve model sorulur, F87 değilse hiçbir şey gönderilmez. Görüntüler 4 sn'de bir değişir:
+rapor biçimi ve model sorulur, F87 değilse hiçbir şey gönderilmez. Bitince ayar bloğu okunup aynen yeniden yazılır:
+kabloda akış durunca klavye kendi efektine kendiliğinden dönmüyor. Görüntüler 4 sn'de bir değişir:
   1) tuşlar mavi, haritada tuşu olmayan bütün LED numaraları beyaz
   2) tuşlar sönük; 102-109 mavi, 110-117 turuncu, 118-125 sarı, 0-101 arasındaki boş numaralar beyaz
 --split: 1) yalnız tuşlar mavi, boş numaralar sönük  2) tuşlar sönük, yalnız boş numaralar beyaz
@@ -21,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
+from aula87.device import protocol as P  # noqa: E402
 from aula87.device import wired  # noqa: E402
 from aula87.layout import Layout  # noqa: E402
 from aula87.system.instance import SingleInstance  # noqa: E402
@@ -84,8 +86,12 @@ def main() -> int:
             dev.send_frame([wired.direct_report(frame)])
             time.sleep(1 / FPS)
     finally:
+        try:
+            dev.write_block(P.CMD_SETTINGS_WRITE, dev.read_settings())   # kendi efektine dönsün
+        except OSError as e:
+            print(f"klavyenin efekti geri getirilemedi: {e}")
         dev.close()
-    print("bitti: klavye bir saniye içinde kendi efektine döner.")
+    print("bitti: klavye kendi efektine döndü (ayar bloğu aynen yeniden yazıldı).")
     return 0
 
 

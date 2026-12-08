@@ -112,6 +112,7 @@ class HardwareEffects:
         self._colors_dirty = False
         self._keys: bytes | None = None                  # yazılmayı bekleyen Self-define renkleri (LED sırasıyla)
         self._fix_flag = False                           # klavyede Kendi deseni bayrağı takılı: düzeltilecek
+        self._resume = False                             # kablo: ayar bloğu aynen yeniden yazılacak (bkz. resume)
         self._busy = False                               # yazma ya da okuma işi worker'da
         self._read_pending = False
         self.error: str | None = None
@@ -186,7 +187,7 @@ class HardwareEffects:
 
     def pending(self) -> bool:
         return (self._want_effect is not None or bool(self._want) or self._colors_dirty or self._keys is not None
-                or self._fix_flag)
+                or self._fix_flag or self._resume)
 
     def state(self) -> dict:
         with self._lock:
@@ -275,6 +276,19 @@ class HardwareEffects:
         self._writer.cancel()
         self._flush()
 
+    def resume(self) -> None:
+        """Tuş tuş akış durdu (yazılım ışığı kapandı, uygulama kapanıyor): kabloda klavye kendi efektine
+        kendiliğinden dönmüyor, tuşlar sönük kalıyor. Ayar bloğu aynen yeniden yazılınca seçili efekti yeniden
+        başlatıyor. Alıcıda gerekmez: orada akış kesilince klavye kendisi döner."""
+        if not self.online:
+            return
+        with self._lock:
+            if self.link != "wired":
+                return
+            self._resume = True
+        self._writer.cancel()
+        self._flush()
+
     def wait_idle(self, timeout: float) -> bool:
         """Worker'daki okuma/yazma işi bitene kadar bekler (çıkışta). Bittiyse True."""
         end = time.monotonic() + timeout
@@ -355,7 +369,7 @@ class HardwareEffects:
             if not self.online:
                 self._apply(self._block, self._want_effect, self._want)
                 self._want_effect, self._want, self._colors_dirty, self._keys = None, {}, False, None
-                self._fix_flag = False
+                self._fix_flag = self._resume = False
                 emit = True
             elif self._busy or self._block is None or (self._keys is not None and not self.keys_supported):
                 return                           # iş bitince / okununca / (kendi deseni) alıcıyla bağlanınca
@@ -363,22 +377,23 @@ class HardwareEffects:
                 emit = False
                 self._busy = True
                 job = (self._want_effect, self._want, self._colors.to_bytes() if self._colors_dirty else None,
-                       self._keys)
+                       self._keys, self._resume)
                 self._want_effect, self._want, self._colors_dirty, self._keys = None, {}, False, None
-                self._fix_flag = False
+                self._fix_flag = self._resume = False
         if emit:
             self._emit()
             return
         fut = self.worker.submit(lambda dev: self._write_job(dev, *job), priority=1)
         fut.add_done_callback(lambda f: self._write_done(f, *job))
 
-    def _write_job(self, dev, effect: int | None, want: dict, colors: bytes | None, keys: bytes | None) -> bytes:
+    def _write_job(self, dev, effect: int | None, want: dict, colors: bytes | None, keys: bytes | None,
+                   resume: bool = False) -> bytes:
         try:
             data = dev.read_settings()
             b = SettingsBlock(data)
             self._apply(b, effect, want)             # [9] de burada: yalnız Kendi deseni seçiliyse 1
             new = b.to_bytes()
-            if new != data or colors is not None or keys is not None:
+            if new != data or colors is not None or keys is not None or resume:
                 dev.write_block(P.CMD_SETTINGS_WRITE, new)
             if colors is not None:
                 dev.write_block(P.CMD_COLORS_WRITE, colors)
@@ -388,7 +403,8 @@ class HardwareEffects:
         except OSError as e:
             raise HardwareError(str(e)) from None
 
-    def _write_done(self, fut, effect: int | None, want: dict, colors: bytes | None, keys: bytes | None) -> None:
+    def _write_done(self, fut, effect: int | None, want: dict, colors: bytes | None, keys: bytes | None,
+                    resume: bool = False) -> None:
         with self._lock:
             self._busy = False
             self._read_pending = False         # yazma işi bloğu zaten yeniden okudu
@@ -407,6 +423,8 @@ class HardwareEffects:
                     self._colors_dirty = True
                 if keys is not None and self._keys is None:
                     self._keys = keys
+                if resume and self.link == "wired":
+                    self._resume = True
                 self._fix_flag = self._block is not None and flag_stuck(self._block)
                 self.error = "Klavye cevap vermedi: uyuyorsa bir tuşa bas, uyanınca yazılır."
                 # uyuduğu biliniyorsa zamanlayıcıyla deneme (her deneme worker'ı ~1 sn bekletir): uyanınca
