@@ -23,6 +23,11 @@ usage `0x0001`, **feature report ID 6, 520 byte** (ID dahil).
 |---|---|---|
 | Model sor | `06 82 01 00 01 00 06 00 …` (520 B) gönder, sonra `get_feature_report(6, 520)` | Cevap `06 82 …`, byte 8–13 dongle'daki Psd ile aynı biçim, model = byte 13 |
 | Tuş tuş renk | `[1]=08 [4]=01 [6..7]=017A` (378 = 126 LED × 3), RGB `8 + 3·LED`'den | Tek rapor = tam kare, toplam yok. Akış kesilince klavye kendi efektine döner, ~150 ms'de bir tekrar gerekiyor |
+| Tuş haritası yaz | `06 03 00 00 01 00 00 02` + 512 B | Alıcının `0x01` bloğu, byte byte aynı (Default katman) |
+| Makro yaz | `06 05 00 00 01 00 LL LL` + blok | Alıcının `0x03` bloğu; LL LL bloğun gerçek boyu (küçük uçlu), gerisi sıfır |
+| Ayar bloğunu oku | `06 84 00 00 01 00 80 00` gönder, sonra `get_feature_report(6, 520)` | Cevap 136 B: aynı 8 byte + 128 B ayar bloğu (alıcının `0x44`'ü) |
+| Ayar bloğunu yaz | `06 04 00 00 01 00 80 00` + 128 B | Alıcının `0x04` bloğu |
+| Renk bloğunu yaz | `06 0A 00 00 01 00 00 02` + 512 B | Alıcının `0x09` bloğu |
 
 Uygulamanın güvenlik kapıları (`device/wired.py`, `worker._connect_wired`):
 1. Kanalın rapor biçimi Windows'tan okunur (HidP_GetCaps). Feature report 520 byte ve ID 6 değilse **hiçbir şey
@@ -30,8 +35,8 @@ Uygulamanın güvenlik kapıları (`device/wired.py`, `worker._connect_wired`):
 2. Yalnızca model sorusu gönderilir. Cevaptaki model `MODELS` içinde değilse (F87 Pro `0x0B`, F87 `0x8F`, F87 Pro
    Wired `0xA9`, KB.ini'lerin Psd'leri) başka hiçbir şey gönderilmez. 3 başarısız denemeden sonra cihaz çıkarılıp
    takılana kadar bırakılır.
-3. Kablolu bağlantıda klavyenin kalıcı ayarlarına (efekt, renk, parlaklık) dokunulmaz: o komutların kablolu karşılığı
-   bilinmiyor. Yalnızca canlı kare gönderilir.
+3. Kalıcı bloklardan yalnızca resmi uygulamanın kablolu kaydında görülenler gönderilir (yukarıdaki tablo). Kendi
+   deseni (`0x02`) ve FN1/FN2 katmanlarının kablolu karşılığı görülmedi: kabloda gönderilmez (`wired.Unsupported`).
 
 Kablolu bağlantı varken uygulama kabloyu seçer (paket kaybı yok, renk sınırı yok). Kablo çıkınca dongle'a döner.
 
@@ -40,8 +45,26 @@ F87 Pro'da ölçülenler (2026-12-08):
 - Tuş tuş kare doğru: 87 tuşun hepsi dongle'daki LED numaralarıyla yanıyor (`tools\wired_led_probe.py`).
 - Bir `send_feature_report` (520 B) ~67 ms sürüyor: kontrol ucu, ms'de 8 byte. Yani kablo ~14.5 kare/sn'de doyuyor
   (dongle'ın Dengeli kademesinden biraz hızlı, ama renk sınırı yok).
-- Tuş atama (`0x01`), makro (`0x03`), kendi deseni (`0x02`) ve ayar blokları kablodan yazılmıyor (kablolu karşılıkları
-  bilinmiyor). Bekleyen yazmalar klavye dongle'la bağlanınca gider.
+
+### Kalıcı bloklar kabloda (resmi uygulamanın kablolu USB kaydı, 2026-12-08)
+Kayıt (USBPcap1, cihaz 4) analizden sonra silindi. Resmi uygulamada Caps Lock → Esc, Scroll Lock'a makro, efekt
+parlaklığı ve rengi değiştirildi, sonra atamalar geri alındı.
+- Bütün bloklar alıcıdakiyle **byte byte aynı**, yalnız zarf farklı: blok tek bir 520 byte'lık feature report'a sığıyor,
+  `[1]` kablolu komut, `[4]` `01`, `[6..7]` veri uzunluğu (küçük uçlu), veri `[8]`'den, gerisi sıfır. Paket bölme,
+  toplam, echo yok. Resmi uygulama her raporu gönderip ~60 ms sonra sonrakini gönderiyor, onay beklemiyor.
+- Komutlar alıcınınkinden farklı numaralı (tablo yukarıda): `0x01` → `0x03`, `0x03` → `0x05`, `0x04` → `0x04`,
+  `0x09` → `0x0A`, `0x44` → `0x84`.
+- Sıra alıcıdakiyle aynı: önce tuş haritası, ~0.1 sn sonra makro bloğu (makro olmasa da resmi uygulamanın kayıtlı
+  makroları gidiyor); efekt değişince `0x84` oku, `0x04` yaz, `0x0A` renk bloğu.
+- Kayıttaki son tablo (atamalar geri alınınca) `KeyTable.default()` ile byte byte aynı; makro bloğu (`04 00 0B 00 02 41
+  00 …`, tek makro "A") `hwmacro` biçiminde. Ayar bloğunda değişen tek byte `[72]` = efekt 8'in parlaklığı (56 + 2·8).
+- `0x0A` yazmasından sonra kesme girişinde `06 0A 07 00 10 …`, model sorusundan sonra `06 0A 05 51 10 …` geliyor
+  (alıcının `0x0A` durum paketine benziyor; `0x51` = 81, pil olabilir, doğrulanmadı).
+- **Aula87'de:** `WiredDevice.read_settings` / `write_block` alıcının komutlarını bu zarfa çeviriyor
+  (`wired.block_report`), yazıcılar (`hwkeymap`, `hardware`) bağlantıyı bilmiyor. Klavyede denendi
+  (`tools/hw_keymap_probe.py --wired --macro 120 ScrollLock CapsLock=Escape`): Caps Lock'a her basış Esc olarak
+  geldi (hiç Caps Lock gelmedi), Scroll Lock'taki makroyu klavye kendisi oynattı (1000 ms bekleme 1001 ms ölçüldü);
+  sonra fabrika tablosu geri yazıldı. Ayar bloğu kablodan okundu, aynen geri yazıldı (67 ms), geri okununca birebir.
 
 ### Yan barlar ve ok tuşlarının üstündeki şerit
 - Kullanılmayan LED yuvaları (0–125 arasında 87 tuş dışındakiler) kabloda tek tek yakıldı: sol ve sağ yan bar

@@ -56,12 +56,12 @@ def frontend_strings() -> set[str]:
 
 
 def catalog_strings() -> set[str]:
-    from aula87.device.hardware import WIRED_NOTE
+    from aula87.device.hardware import KEYS_WIRED_NOTE
     from aula87.device.hw_effects import EFFECTS
     from aula87.lighting import scenes
     from aula87.lighting.layers import catalog
 
-    out: set[str] = {WIRED_NOTE}
+    out: set[str] = {KEYS_WIRED_NOTE}
     cat = catalog()
     for e in cat["effects"]:
         out |= {e["name"], e["description"]}

@@ -7,7 +7,7 @@ kapalıyken de çalışırlar.
 - İstenen hal yazılandan farklıysa bütün tablo (fabrika tablosu + atamalar), makro varsa ardından makro bloğu
   yazılır (resmi uygulamanın sırası). Değişiklikler birikir, son değişiklikten WRITE_DELAY sonra tek seferde.
 - Klavye uyurken yazma cevapsız kalır: istek bekler, klavye uyanınca yazılır (hardware.py ile aynı).
-- Kablolu bağlantıda bu komut bilinmiyor: yazılmaz, alıcıyla bağlanınca yazılır.
+- Kablolu bağlantıda da yazılır: bloklar aynı, zarfı wired.py çeviriyor (yalnız Default katman).
 - Klavyesiz önizlemede (worker'ın submit'i yok) yazılmış sayılır.
 """
 from __future__ import annotations
@@ -77,17 +77,12 @@ class KeymapWriter:
         bus.subscribe("device.disconnected", self._on_disconnected)
         bus.subscribe("device.link", self._on_link)
 
-    @property
-    def supported(self) -> bool:
-        return self.link != "wired"
-
     def pending(self) -> bool:
         return self._want is not None
 
     def state(self) -> dict:
         with self._lock:
-            return {"pending": self.pending() or self._busy, "error": self.error, "supported": self.supported,
-                    "offline": not self.online, "written": dict(self.written) if self.written is not None else None}
+            return {"pending": self.pending() or self._busy, "error": self.error, "offline": not self.online, "written": dict(self.written) if self.written is not None else None}
 
     def factory(self) -> KeymapPlan:
         return KeymapPlan({}, bytes(self.table.default()))
@@ -143,17 +138,13 @@ class KeymapWriter:
             self.link = d.get("link", "dongle")
         if self.pending():
             self._flush()
-        if not self.supported:
-            self._emit()
 
     def _on_disconnected(self, topic: str, d: dict) -> None:
         with self._lock:
-            was, self.link = self.link, None
-        if was == "wired":
-            self._emit()
+            self.link = None
 
     def _on_link(self, topic: str, d: dict) -> None:
-        if d.get("awake") and self.pending() and not self._busy and self.supported:
+        if d.get("awake") and self.pending() and not self._busy:
             self._flush()
 
     def _flush(self) -> None:
@@ -163,8 +154,8 @@ class KeymapWriter:
             if not self.online:
                 done, self._want = self._want, None
                 self.written, self.written_sig = dict(done.mapping), done.sig
-            elif self.link is None or not self.supported:
-                return                                   # bağlanınca / alıcıyla bağlanınca yazılır
+            elif self.link is None:
+                return                                   # bağlanınca yazılır
             else:
                 done = None
                 self._busy = True

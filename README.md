@@ -50,7 +50,7 @@ It only sends commands that were checked byte for byte against the official soft
 |---|---|---|
 | AULA F87 Pro | 2.4 GHz receiver (USB ID `3554:FA09`) | **Supported and tested** |
 | AULA F87 | 2.4 GHz receiver | Should work: same key layout and protocol (model ID `0x8F`). Not tested yet. |
-| AULA F87 Pro | USB cable (USB ID `258A:010C`) | **Per-key lighting tested.** The keyboard's own effect, key assignments and macros can't be written over the cable yet: Aula87 writes them the next time the keyboard connects through the receiver. While Aula87 runs, assignments work over the cable too. |
+| AULA F87 Pro | USB cable (USB ID `258A:010C`) | **Supported and tested:** per-key lighting, key assignments, macros and the keyboard's own effect. Only the custom pattern has to be saved through the receiver. |
 | AULA F75, F99 and other models | Receiver | Not supported: different key layout. They connect, but the lighting won't line up with the keys. |
 | Any model | Bluetooth | Not supported: lighting commands go through the receiver or the cable. |
 
@@ -140,7 +140,7 @@ Yalnızca resmi yazılımla byte byte karşılaştırılmış ve gerçek donanı
 |---|---|---|
 | AULA F87 Pro | 2.4 GHz alıcı (USB kimliği `3554:FA09`) | **Destekleniyor, test edildi** |
 | AULA F87 | 2.4 GHz alıcı | Çalışması bekleniyor: tuş düzeni ve protokol aynı (model kimliği `0x8F`). Henüz test edilmedi. |
-| AULA F87 Pro | USB kablo (USB kimliği `258A:010C`) | **Tuş tuş ışık test edildi.** Klavyenin kendi efekti, tuş atamaları ve makrolar kabloyla henüz yazılamıyor: Aula87 onları klavye alıcıyla bağlandığında yazar. Aula87 açıkken atamalar kabloda da çalışır. |
+| AULA F87 Pro | USB kablo (USB kimliği `258A:010C`) | **Destekleniyor, test edildi:** tuş tuş ışık, tuş atamaları, makrolar ve klavyenin kendi efekti. Yalnızca kendi deseni alıcıyla kaydediliyor. |
 | AULA F75, F99 ve diğer modeller | Alıcı | Desteklenmiyor: tuş düzeni farklı. Bağlanırlar ama ışık tuşlarla örtüşmez. |
 | Herhangi bir model | Bluetooth | Desteklenmiyor: ışık komutları alıcı ya da kablo üzerinden gidiyor. |
 

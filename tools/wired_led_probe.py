@@ -31,18 +31,12 @@ FPS = 30
 
 
 def open_keyboard() -> wired.WiredDevice | None:
-    for d in wired.candidates():
-        caps = wired.report_caps(d["path"])
-        if not caps or not caps.ok:
-            continue
-        dev = wired.WiredDevice(d["path"])
-        psd = dev.psd()
-        if psd[5] in wired.MODELS:
-            print(f"kablolu klavye: AULA {wired.MODELS[psd[5]]} (Psd {psd.hex(' ')})")
-            return dev
-        print(f"tanınmayan model (Psd {psd.hex(' ')}): hiçbir şey gönderilmedi")
-        dev.close()
-    return None
+    found = wired.open_verified()
+    if found is None:
+        return None
+    dev, psd = found
+    print(f"kablolu klavye: AULA {wired.MODELS[psd[5]]} (Psd {psd.hex(' ')})")
+    return dev
 
 
 def span(text: str) -> list[int]:

@@ -12,8 +12,8 @@ bırakılan efekt de budur).
   (çözülmemiş byte'lar olduğu gibi kalır).
 - Klavye uyurken okuma/yazma cevapsız kalır: bekleyen değişiklik klavye uyanınca yazılır. Bu cevapsızlık bağlantı
   hatası sayılmaz (worker OSError'da bağlantıyı koparıp yeniden kurar; burada HardwareError'a çevrilir).
-- Kablolu bağlantıda bu blokların komutları bilinmiyor (wired.py): okunmaz, yazılmaz, değişiklik istenemez. Alıcıyla
-  bağlanınca her şey eskisi gibi.
+- Kablolu bağlantıda bloklar aynı, zarfı wired.py çeviriyor (ayar okuma/yazma, renk bloğu). Kendi deseninin (0x02)
+  kablolu karşılığı görülmedi: kabloda kaydedilemez, bekleyen kaydetme alıcıyla bağlanınca yazılır.
 - Kendi deseni (Self-define): tuş tuş renkler 0x02 ile (128 LED x RGB). Resmi uygulamanın sırası: ayar bloğu okunur,
   efekt 21 ve [9] = 1 ile yazılır (0x04), sonra renkler (0x02). Okuma komutu bilinmiyor.
 - [9] Kendi deseni bayrağı: 1 kaldıkça klavye hangi efekt seçilirse seçilsin kendi desenini oynatıyor (klavyede
@@ -40,8 +40,8 @@ KEYS_LEN = 128 * 3        # Self-define: LED başına RGB
 SELF_DEFINE_FLAG = 9      # ayar bloğunda Kendi deseni bayrağı: 1 iken her efekt kendi deseni olarak oynuyor
 WRITE_DELAY = 0.5
 RETRY_DELAY = 3.0
-WIRED_NOTE = ("Kablolu bağlantıda klavyenin kendi efekti değiştirilemiyor: bu ayarın kablolu komutu henüz bilinmiyor. "
-              "Alıcıyla bağlanınca ayarlanabilir.")
+KEYS_WIRED_NOTE = ("Kablolu bağlantıda kendi deseni kaydedilemiyor: bu komutun kablolu karşılığı henüz bilinmiyor. "
+                   "Alıcıyla bağlanınca kaydedilebilir.")
 
 
 class HardwareError(RuntimeError):
@@ -123,8 +123,8 @@ class HardwareEffects:
         bus.subscribe("device.link", self._on_link)
 
     @property
-    def supported(self) -> bool:
-        """Bu bağlantıda okunup yazılabilir mi (kabloluda hayır)."""
+    def keys_supported(self) -> bool:
+        """Kendi deseni bu bağlantıda kaydedilebilir mi (kabloluda hayır)."""
         return self.link != "wired"
 
     # ---- dosyalar -----------------------------------------------------------------------------------
@@ -205,7 +205,7 @@ class HardwareEffects:
                 effects.append(item)
             return {"known": b is not None, "effect": current_id(b) if b is not None else None, "effects": effects,
                     "pending": self.pending() or self._busy, "error": self.error, "offline": not self.online,
-                    "supported": self.supported, "note": None if self.supported else WIRED_NOTE}
+                    "keysNote": None if self.keys_supported else KEYS_WIRED_NOTE}
 
     def _emit(self) -> None:
         if self.on_change is not None:
@@ -216,8 +216,6 @@ class HardwareEffects:
         """changes: effect (etkinleştir), brightness, speed (0-4), colorful (bool), color (#RRGGBB).
         Ayarlar etkin efekte (ya da aynı çağrıda seçilene) uygulanır."""
         with self._lock:
-            if not self.supported:
-                raise ValueError(WIRED_NOTE)
             if self._block is None:
                 raise ValueError("klavyenin ayarları henüz okunmadı (klavye uyuyorsa bir tuşa bas)")
             view = self._view()
@@ -259,8 +257,8 @@ class HardwareEffects:
         """Tuş tuş renkleri (LED sırasıyla 128 x RGB) klavyenin hafızasına yazar ve Kendi deseni efektini seçer:
         uygulama kapalıyken de klavye bu renklerle yanar."""
         with self._lock:
-            if not self.supported:
-                raise ValueError(WIRED_NOTE)
+            if not self.keys_supported:
+                raise ValueError(KEYS_WIRED_NOTE)
             if self._block is None:
                 raise ValueError("klavyenin ayarları henüz okunmadı (klavye uyuyorsa bir tuşa bas)")
             if len(rgb) != KEYS_LEN:
@@ -296,11 +294,10 @@ class HardwareEffects:
 
     def _on_connected(self, topic: str, d: dict) -> None:
         with self._lock:
-            self.link = d.get("link", "dongle")
-        if self.supported:
-            self._kick()
-        else:
-            self._emit()                         # arayüz kabloluda neden ayarlanamadığını göstersin
+            was, self.link = self.link, d.get("link", "dongle")
+        if was != self.link:
+            self._emit()                         # Kendi deseni notu
+        self._kick()
 
     def _on_disconnected(self, topic: str, d: dict) -> None:
         with self._lock:
@@ -309,14 +306,12 @@ class HardwareEffects:
             self._emit()
 
     def _on_link(self, topic: str, d: dict) -> None:
-        if not self.supported:
-            return
         if d.get("awake") and (self._block is None or self.pending()) and not self._busy:
             self._kick()
 
     def refresh(self) -> None:
         """Ayar bloğunu klavyeden yeniden oku."""
-        if not self.online or not self.supported:
+        if not self.online:
             return
         with self._lock:
             if self._busy:
@@ -362,8 +357,8 @@ class HardwareEffects:
                 self._want_effect, self._want, self._colors_dirty, self._keys = None, {}, False, None
                 self._fix_flag = False
                 emit = True
-            elif self._busy or self._block is None or not self.supported:
-                return                           # iş bitince / okununca / alıcıyla bağlanınca yeniden denenir
+            elif self._busy or self._block is None or (self._keys is not None and not self.keys_supported):
+                return                           # iş bitince / okununca / (kendi deseni) alıcıyla bağlanınca
             else:
                 emit = False
                 self._busy = True

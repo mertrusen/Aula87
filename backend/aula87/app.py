@@ -355,7 +355,7 @@ class App:
                 "error": h.error if h is not None else None,
                 "onKeyboard": k.on_keyboard,
                 "keyboard": {"keys": sorted(hw), "pending": st["pending"], "error": st["error"],
-                             "supported": st["supported"], "offline": st["offline"]},
+                             "offline": st["offline"]},
                 "stats": {"mapped": h.mapped if h else 0, "blocked": h.blocked if h else 0,
                           "slow": h.slow if h else 0, "maxMs": round(h.max_ms, 2) if h else 0.0}}
 

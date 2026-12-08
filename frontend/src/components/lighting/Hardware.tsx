@@ -26,6 +26,7 @@ function SelfDefine() {
   const preset = useApp((s) => s.presets.find((p) => p.id === s.lighting.preset))
   const software = useApp((s) => s.lighting.enabled)
   const pending = useApp((s) => s.hardware.pending)
+  const keysNote = useApp((s) => s.hardware.keysNote)
   const name = preset ? tx(preset.name) : '—'
   return (
     <Section title={t('Tuş renkleri')}>
@@ -35,14 +36,21 @@ function SelfDefine() {
           : t('Seçili sahnenin görüntüsü tuş tuş klavyenin hafızasına kaydedilir.')}
       </p>
       <div className="mt-3 flex items-center gap-2">
-        <Button primary icon={CpuIcon} disabled={pending} onClick={() => void actions.saveHardwareKeys()}>
+        <Button primary icon={CpuIcon} disabled={pending || !!keysNote} onClick={() => void actions.saveHardwareKeys()}>
           {t('Sahneyi klavyeye kaydet')}
         </Button>
         <span className="min-w-0 truncate text-xs text-dim">{name}</span>
       </div>
-      <p className="mt-3 text-xs leading-[16px] text-faint">
-        {t('Kaydedince yazılım ışığı kapanır: klavye kaydedilen renklerle yanar, Aula87 kapalıyken de.')}
-      </p>
+      {keysNote ? (
+        <p className="mt-3 flex items-start gap-1.5 text-xs leading-[16px] text-muted">
+          <InfoIcon size={14} weight="light" className="mt-px shrink-0" />
+          {tx(keysNote)}
+        </p>
+      ) : (
+        <p className="mt-3 text-xs leading-[16px] text-faint">
+          {t('Kaydedince yazılım ışığı kapanır: klavye kaydedilen renklerle yanar, Aula87 kapalıyken de.')}
+        </p>
+      )}
     </Section>
   )
 }
@@ -62,9 +70,6 @@ function HardwareStatus() {
   if (!device.connected) {
     icon = InfoIcon
     text = t('Klavye bağlı değil.')
-  } else if (!hw.supported) {
-    icon = InfoIcon
-    text = tx(hw.note)
   } else if (hw.error) {
     icon = WarningIcon
     text = tx(hw.error)
@@ -81,7 +86,7 @@ function HardwareStatus() {
     <div className={`mx-3 mb-1 mt-2 flex items-start gap-1.5 text-xs leading-[16px] ${tone}`}>
       <Icon size={14} weight="light" className={`mt-px shrink-0 ${Icon === CircleNotchIcon ? 'animate-spin' : ''}`} />
       <span className="min-w-0 flex-1">{text}</span>
-      {!hw.known && device.connected && hw.supported && (
+      {!hw.known && device.connected && (
         <button className="shrink-0 text-muted hover:text-text" aria-label={t('Yeniden oku')} onClick={actions.refreshHardware}>
           <ArrowClockwiseIcon size={13} />
         </button>
@@ -117,7 +122,7 @@ export function HardwareList() {
   const hw = useApp((s) => s.hardware)
   const visible = hw.effects.filter((e) => !e.hidden)
   const hidden = hw.effects.filter((e) => e.hidden)
-  const disabled = !hw.known || !hw.supported
+  const disabled = !hw.known
   return (
     <div className="min-h-0 flex-1 overflow-y-auto pb-3">
       <p className="mx-3.5 mt-3 text-xs leading-[16px] text-muted">
@@ -154,12 +159,9 @@ export function HardwareInspector() {
   const active = useActiveEffect()
   const known = useApp((s) => s.hardware.known)
   const offline = useApp((s) => s.hardware.offline)
-  const supported = useApp((s) => s.hardware.supported)
-  const note = useApp((s) => s.hardware.note)
   const software = useApp((s) => s.lighting.enabled)
-  // kabloluda ayarlar gösterilmez (yazılamaz); efektin adı yine görünür
   const e = active
-  const s = supported ? e?.settings : undefined
+  const s = e?.settings
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -220,18 +222,10 @@ export function HardwareInspector() {
           {s.colorful && <p className="mt-1.5 text-xs leading-[16px] text-muted">{t('Renkli modda renkleri klavye kendisi seçer.')}</p>}
         </Section>
       )}
-      {e?.id === SELF_DEFINE && supported && <SelfDefine />}
-      {e && supported && !(e.brightness || e.speed || e.color || e.colorful) && (
+      {e?.id === SELF_DEFINE && <SelfDefine />}
+      {e && !(e.brightness || e.speed || e.color || e.colorful) && (
         <Section title={t('Ayarlar')}>
           <p className="text-xs leading-[16px] text-muted">{t('Bu efektin ayarı yok.')}</p>
-        </Section>
-      )}
-      {!supported && note && (
-        <Section title={t('Ayarlar')}>
-          <p className="flex items-start gap-1.5 text-xs leading-[16px] text-muted">
-            <InfoIcon size={14} weight="light" className="mt-px shrink-0" />
-            {tx(note)}
-          </p>
         </Section>
       )}
 

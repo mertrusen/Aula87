@@ -379,13 +379,11 @@ export function Keymap() {
   const hw = km.keyboard
   const hwNote = !km.onKeyboard
     ? t('Klavyeye yaz açılırsa bu atamalar (makrolar dahil) klavyenin hafızasına yazılır ve Aula87 kapalıyken de çalışır. Resmi uygulamayla klavyeye yazdığın atamaların ve makroların yerine geçer.')
-    : !hw.supported
-      ? t('Kablolu bağlantıda klavyeye yazılamıyor: bu komutun kablolu karşılığı bilinmiyor. Alıcıyla bağlanınca yazılır.')
-      : hw.error
-        ? tx(hw.error)
-        : hw.pending
-          ? t('Klavyeye yazılıyor…')
-          : t('Klavyede olanlar Aula87 kapalıyken de çalışır. Num Lock katmanında da kullanılan tuşlar, End (Win + End) ve klavyeye yazılamayan makrolar (aç/kapat kipi, metin, medya tuşu) yazılımda kalır.')
+    : hw.error
+      ? tx(hw.error)
+      : hw.pending
+        ? t('Klavyeye yazılıyor…')
+        : t('Klavyede olanlar Aula87 kapalıyken de çalışır. Num Lock katmanında da kullanılan tuşlar, End (Win + End) ve klavyeye yazılamayan makrolar (aç/kapat kipi, metin, medya tuşu) yazılımda kalır.')
   const selKey = selected ? geom.byId.get(selected) : undefined
 
   return (

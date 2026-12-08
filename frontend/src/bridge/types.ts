@@ -116,8 +116,6 @@ export type KeymapState = {
     keys: string[]
     pending: boolean
     error: string | null
-    /** kablolu bağlantıda yazılamaz */
-    supported: boolean
     offline: boolean
   }
   stats: { mapped: number; blocked: number; slow: number; maxMs: number }
@@ -186,10 +184,8 @@ export type HardwareState = {
   error: string | null
   /** klavyesiz önizleme: yazma yok */
   offline: boolean
-  /** bu bağlantıda ayarlanabilir mi (USB kablosunda hayır: komutu bilinmiyor) */
-  supported: boolean
-  /** ayarlanamıyorsa nedeni */
-  note: string | null
+  /** Kendi deseni bu bağlantıda kaydedilemiyorsa nedeni (USB kablosu: komutu bilinmiyor) */
+  keysNote: string | null
 }
 
 export type HardwareChanges = { effect?: number; brightness?: number; speed?: number; colorful?: boolean; color?: string }

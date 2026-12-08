@@ -66,12 +66,13 @@ def test_sleeping_keyboard_waits_and_newer_request_wins():
     assert w.written == {"KeyA": "KeyC"} and w.state()["error"] is None
 
 
-def test_wired_link_does_not_write():
+def test_wired_link_writes_too():
     w, dev, bus, seen = make_writer(written={})
     bus.emit("device.connected", {"link": "wired"})
     w.set({"KeyA": "KeyB"})
     w.flush()
-    assert dev.writes == [] and w.state()["supported"] is False and w.state()["pending"]
+    assert dev.writes == [(CMD_KEYMAP_WRITE, TABLE.build({"KeyA": "KeyB"}))]       # zarfı WiredDevice çevirir
+    assert w.written == {"KeyA": "KeyB"} and not w.state()["pending"]
 
 
 def test_clear_leaves_untouched_keyboard_alone():

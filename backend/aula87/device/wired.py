@@ -7,7 +7,12 @@ Kaynak: OpenRGB MR 3062 ("Sinowealth 010C", AULA F99/F75 kablolu). F87'de doğru
   KB.ini'sindeki `Psd` satırı), [13] = model ID.
 - Tuş tuş renk: [1]=0x08 [4]=0x01 [6..7]=0x017A (378 = 126 LED × 3), renk [8 + 3·LED] = R G B. Bütün klavye tek
   raporda: renk sınırı yok, paket kaybı yok. Rapor kesilirse klavye ~1 sn içinde kendi efektine döner.
-- Kalıcı ayarların (donanım efekti, renk bloğu) kablolu komutları bilinmiyor: bu bağlantıda yazılmaz.
+- Kalıcı bloklar (resmi uygulamanın kablolu USB kaydı, 2026-12-08): tuş haritası, makro, ayar ve renk blokları
+  alıcıdakiyle byte byte aynı, yalnız zarf farklı. Bütün blok tek raporda: [1] kablolu komut, [4] 0x01, [6..7] veri
+  uzunluğu (küçük uçlu), veri [8]'den, gerisi sıfır. Alıcının komutu -> kablonun komutu: 0x01 tuş haritası -> 0x03,
+  0x03 makro -> 0x05, 0x04 ayar yazma -> 0x04, 0x09 renk bloğu -> 0x0A. Ayar okuma 0x84 (alıcıda 0x44): rapor
+  gönderilir, cevap aynı rapordan okunur ([8..135] blok). Onay yok (resmi uygulama da beklemiyor).
+- Kablolu karşılığı görülmeyenler (Kendi deseni 0x02, FN1/FN2 katmanları) gönderilmez: Unsupported.
 
 Güvenlik: aynı VID/PID başka klavyelerde de kullanılıyor, yanlış rapor Sinowealth klavyeleri bozabilir ya da
 yükleyici moduna sokabilir. Bu yüzden cihaza bir şey göndermeden önce rapor biçimi okunur (feature raporu 520 byte
@@ -39,6 +44,10 @@ CMD_LEDS = 0x08
 LED_SLOTS = 126            # [6..7] uzunluk alanı: 126 × 3 = 378 byte
 DATA_OFFSET = 8
 PSD = slice(8, 14)            # tanıma cevabında Psd; son byte'ı model ID (models.MODELS: yalnız bunlara yazılır)
+BLOCK_CMDS = {0x01: 0x03, 0x03: 0x05, 0x04: 0x04, 0x09: 0x0A}     # alıcının blok komutu -> kablonun
+CMD_SETTINGS_READ = 0x84
+SETTINGS_LEN = 128
+MAX_BLOCK = REPORT_LEN - 8         # 512: tuş haritası ve renk bloğu tam bu boyda
 SEND_GAP = 0.001           # OpenRGB her rapordan sonra 1 ms bekliyor
 REPLY_WAIT = 0.01          # tanıma sorusundan sonra cevap raporunu okumadan önce
 
@@ -62,6 +71,35 @@ def parse_probe(reply: Sequence[int] | None) -> bytes | None:
     if len(r) < PSD.stop or r[0] != REPORT_ID or r[1] != CMD_READ:
         return None
     return r[PSD]
+
+
+def block_report(cmd: int, data: bytes) -> bytes:
+    """Alıcının blok komutuyla (0x01, 0x03, 0x04, 0x09) verilen bloğun kablolu raporu."""
+    wcmd = BLOCK_CMDS.get(cmd)
+    if wcmd is None:
+        raise Unsupported(f"0x{cmd:02X} bloğunun kablolu karşılığı bilinmiyor")
+    if len(data) > MAX_BLOCK:
+        raise ValueError(f"blok {len(data)} byte, kabloda en çok {MAX_BLOCK}")
+    r = bytearray(REPORT_LEN)
+    r[:DATA_OFFSET] = bytes((REPORT_ID, wcmd, 0x00, 0x00, 0x01, 0x00, len(data) & 0xFF, len(data) >> 8))
+    r[DATA_OFFSET:DATA_OFFSET + len(data)] = data
+    return bytes(r)
+
+
+def settings_read_report() -> bytes:
+    r = bytearray(REPORT_LEN)
+    r[:DATA_OFFSET] = bytes((REPORT_ID, CMD_SETTINGS_READ, 0x00, 0x00, 0x01, 0x00, SETTINGS_LEN, 0x00))
+    return bytes(r)
+
+
+def parse_settings(reply: Sequence[int] | None) -> bytes | None:
+    """Ayar okuma cevabından 128 byte'lık blok. Cevap bu soruya değilse None."""
+    if not reply:
+        return None
+    r = bytes(reply)
+    if len(r) < DATA_OFFSET + SETTINGS_LEN or r[0] != REPORT_ID or r[1] != CMD_SETTINGS_READ:
+        return None
+    return r[DATA_OFFSET:DATA_OFFSET + SETTINGS_LEN]
 
 
 def _header() -> np.ndarray:
@@ -189,10 +227,29 @@ def report_caps(path: bytes | str) -> Caps | None:
         _k32.CloseHandle(h)
 
 
+def open_verified() -> tuple["WiredDevice", bytes] | None:
+    """Araçlar için: takılı kablolu F87'yi açar. Önce rapor biçimi okunur (salt okuma), sonra yalnız tanıma sorusu
+    gider; model F87 ailesinden değilse kapatılır. (cihaz, Psd) ya da None."""
+    for d in candidates():
+        caps = report_caps(d["path"])
+        if not caps or not caps.ok:
+            continue
+        dev = WiredDevice(d["path"])
+        try:
+            psd = dev.psd()
+        except OSError:
+            dev.close()
+            continue
+        if psd[5] in MODELS:
+            return dev, psd
+        dev.close()
+    return None
+
+
 # ---- cihaz ---------------------------------------------------------------------------------------------
 class WiredDevice:
     """Kablolu klavyenin komut kanalı. DeviceWorker'ın alıcı için kullandığı Device ile aynı yüzü taşır; karşılığı
-    olmayan işlemler (alıcı paketleri, kalıcı ayar blokları) Unsupported verir.
+    olmayan işlemler (alıcı paketleri, Kendi deseni, FN katmanları) Unsupported verir.
 
     dev: testlerde sahte hidapi nesnesi verilebilir.
     """
@@ -218,6 +275,12 @@ class WiredDevice:
 
     def close(self) -> None:
         self.dev.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
     def _send(self, report: bytes | Sequence[int]) -> None:
         if len(report) != REPORT_LEN or report[0] != REPORT_ID:
@@ -261,7 +324,17 @@ class WiredDevice:
         raise Unsupported("alıcı paketleri kablolu bağlantıda gönderilmez")
 
     def read_settings(self) -> bytes:
-        raise Unsupported("kablolu bağlantıda klavyenin ayarları okunamıyor (komutu bilinmiyor)")
+        """Ayar bloğu (128 byte). Cevap gelmezse IOError."""
+        self._send(settings_read_report())
+        for _ in range(3):
+            time.sleep(REPLY_WAIT)
+            data = parse_settings(self.dev.get_feature_report(REPORT_ID, REPORT_LEN))
+            if data is not None:
+                return data
+        raise IOError("kablolu klavye ayar bloğunu göndermedi")
 
     def write_block(self, cmd: int, data: bytes, retries: int = 1, mode: int = 0) -> None:
-        raise Unsupported("kablolu bağlantıda klavyenin ayarları yazılamıyor (komutu bilinmiyor)")
+        """Alıcının blok komutuyla yazma (aynı blok, kablolu zarf). Onay yok: rapor gittiyse yazılmıştır."""
+        if mode:
+            raise Unsupported("kabloda yalnız Default katman yazılır (FN katmanlarının kablolu biçimi görülmedi)")
+        self._send(block_report(cmd, data))

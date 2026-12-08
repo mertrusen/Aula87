@@ -36,8 +36,7 @@ const NO_HARDWARE: HardwareState = {
   pending: false,
   error: null,
   offline: true,
-  supported: true,
-  note: null,
+  keysNote: null,
 }
 
 export function createMock(emit: Dispatch): Transport {
@@ -83,7 +82,7 @@ export function createMock(emit: Dispatch): Transport {
     active: false,
     error: null,
     onKeyboard: false,
-    keyboard: { keys: [], pending: false, error: null, supported: true, offline: true },
+    keyboard: { keys: [], pending: false, error: null, offline: true },
     stats: { mapped: 0, blocked: 0, slow: 0, maxMs: 0 },
   }
   let macros: MacrosState = { macros: [], available: false, running: [], keyboard: {} }

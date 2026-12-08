@@ -2,17 +2,24 @@
 import threading
 import time
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from aula87.device import wired as WD
 from aula87.device import worker as W
+from aula87.device import protocol as P
 from aula87.device.hardware import HardwareEffects
+from aula87.device.hwkeymap import CMD_KEYMAP_WRITE
+from aula87.device.hwmacro import CMD_MACRO_WRITE
+from aula87.device.keytable import KeyTable
 from aula87.events import EventBus
 from aula87.input.rawinput import KEYBOARDS, accepts
 from aula87.layout import Layout
 
 PSD_F87PRO = bytes([0x03, 0, 0, 0, 0x01, 0x0B])
+SETTINGS = (Path(__file__).resolve().parents[2] / "data" / "settings_last.bin").read_bytes()
 RealWiredDevice = WD.WiredDevice          # testler WD.WiredDevice'ı sahte fabrikayla değiştiriyor
 
 
@@ -21,6 +28,7 @@ class FakeFeatureHid:
 
     def __init__(self, psd=PSD_F87PRO, answer=True, fail_send=False):
         self.psd = psd
+        self.settings = SETTINGS
         self.answer = answer
         self.fail_send = fail_send
         self.sent: list[tuple[float, bytes]] = []
@@ -36,6 +44,10 @@ class FakeFeatureHid:
             r = bytearray(data)
             r[8:14] = self.psd
             self._reply = bytes(r)
+        elif data[1] == WD.CMD_SETTINGS_READ and self.answer:
+            self._reply = data[:8] + self.settings              # resmi kayıtta cevap 136 byte
+        elif data[1] == 0x04:
+            self.settings = data[8:8 + 128]
         return len(data)
 
     def get_feature_report(self, report_id, length):
@@ -110,11 +122,41 @@ def test_device_reads_psd_and_sends_frames():
     assert fake.sent[-1][1] == frame
 
 
+def test_block_reports_match_official_wired_capture():
+    """Resmi uygulamanın kablolu kaydındaki zarflar (2026-12-08): blok alıcıdakiyle aynı, tek raporda."""
+    table = bytes(KeyTable.from_layout(Layout.load()).default())
+    r = WD.block_report(CMD_KEYMAP_WRITE, table)          # kayıtta son tablo fabrika tablosuydu, byte byte bu
+    assert r[:8] == bytes.fromhex("0603000001000002") and r[8:520] == table and len(r) == WD.REPORT_LEN
+    macro = bytes.fromhex("04000b0002410000003204800032 04".replace(" ", ""))   # tek makro "A"
+    r = WD.block_report(CMD_MACRO_WRITE, macro)
+    assert r[:8] == bytes.fromhex("060500000100 0f00".replace(" ", "")) and r[8:23] == macro and not any(r[23:])
+    assert WD.block_report(P.CMD_SETTINGS_WRITE, SETTINGS)[:8] == bytes.fromhex("0604000001008000")
+    assert WD.block_report(P.CMD_COLORS_WRITE, bytes(512))[:8] == bytes.fromhex("060a000001000002")
+    assert WD.settings_read_report()[:8] == bytes.fromhex("0684000001008000")
+    assert not any(WD.settings_read_report()[8:])
+    with pytest.raises(ValueError):
+        WD.block_report(P.CMD_COLORS_WRITE, bytes(513))
+
+
+def test_device_reads_settings_and_writes_blocks():
+    fake = FakeFeatureHid()
+    d = wired_dev(fake)
+    assert d.read_settings() == SETTINGS
+    new = bytearray(SETTINGS)
+    new[72] = 2
+    d.write_block(P.CMD_SETTINGS_WRITE, bytes(new))
+    assert fake.sent[-1][1] == WD.block_report(P.CMD_SETTINGS_WRITE, bytes(new)) and d.read_settings() == new
+    with pytest.raises(OSError):
+        wired_dev(FakeFeatureHid(answer=False)).read_settings()
+
+
 def test_device_rejects_what_it_cannot_do():
     d = wired_dev(FakeFeatureHid())
-    for call in (lambda: d.write([0x13] * 20), d.read_settings, lambda: d.write_block(0x04, bytes(128))):
+    for call in (lambda: d.write([0x13] * 20), lambda: d.write_block(P.CMD_KEYS_WRITE, bytes(384)),
+                 lambda: d.write_block(CMD_KEYMAP_WRITE, bytes(512), mode=1)):
         with pytest.raises(WD.Unsupported):
             call()
+    assert not [s for s in d.dev.sent if s[1][1] not in (WD.CMD_READ,)]   # hiçbir şey gönderilmedi
     assert not issubclass(WD.Unsupported, OSError)        # worker bağlantıyı koparmasın
     with pytest.raises(ValueError):
         d.send_frame([[0x13] * 20])                        # alıcı paketi bu kanala gitmez
@@ -295,27 +337,27 @@ def test_engine_sends_exact_colors_in_one_report_when_wired():
     assert reports[0][8 + 3 * led:11 + 3 * led] == bytes(u8[0])
 
 
-def test_hardware_effects_are_off_limits_over_the_cable(tmp_path):
+def test_hardware_effects_over_the_cable_but_not_self_define(tmp_path):
+    from test_hardware import TEMPLATE, SyncWorker
     bus = EventBus()
-    jobs = []
-
-    class Wk:
-        awake = True
-
-        def submit(self, job, priority=5):
-            jobs.append(job)
-            from concurrent.futures import Future
-            return Future()
-
-    hw = HardwareEffects(Wk(), bus, tmp_path / "c.bin", tmp_path / "none.bin", tmp_path / "b.bin", delay=60)
+    fake = FakeFeatureHid()
+    hw = HardwareEffects(SyncWorker(wired_dev(fake)), bus, tmp_path / "c.bin", TEMPLATE, tmp_path / "b.bin",
+                         delay=60)
     bus.emit("device.connected", {"model": 0x0B, "awake": True, "link": "wired"})
     st = hw.state()
-    assert st["supported"] is False and st["note"] and not jobs
+    assert st["known"] and st["keysNote"]                              # ayar bloğu kablodan okundu
+    hw.set({"effect": 2, "brightness": 1})
+    hw.flush()
+    cmds = [s[1][1] for s in fake.sent]
+    assert cmds[-2:] == [WD.CMD_SETTINGS_READ, 0x04] and hw.state()["effect"] == 2
+    hw.set({"color": "#3366ff"})
+    hw.flush()
+    assert fake.sent[-1][1][:8] == bytes.fromhex("060a000001000002")   # renk bloğu kablolu zarfla
     with pytest.raises(ValueError):
-        hw.set({"effect": 2})
+        hw.save_keys(bytes(384))                                        # Kendi deseninin kablolu komutu yok
     bus.emit("device.disconnected", {"reason": "kablo"})
     bus.emit("device.connected", {"model": 0x0B, "awake": True, "link": "dongle"})
-    assert hw.state()["supported"] is True and len(jobs) == 1        # alıcıyla bağlanınca okunur
+    assert hw.state()["keysNote"] is None
 
 
 def test_raw_input_counts_both_links():
